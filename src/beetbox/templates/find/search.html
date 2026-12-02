@@ -11,6 +11,14 @@
   <div class="input-group grow">{{ icon('search') }}<input class="input" type="search" name="q" value="{{ search.text }}" required minlength="3" aria-label="Find music"></div>
   <button class="btn" data-variant="outline">Search again</button>
 </form>
+{% if spellings %}
+{# Uploaders often share a release under its romanized name (or its name as written). #}
+<form method="post" action="/get/find/search" class="bar tight">
+  {% if release %}<input type="hidden" name="artist" value="{{ release.artist }}"><input type="hidden" name="album" value="{{ release.album }}">{% if release.w %}<input type="hidden" name="w" value="{{ release.w.id }}">{% endif %}{% endif %}
+  <p class="hint">Also try</p>
+  {% for t in spellings %}<button class="btn" data-variant="outline" data-size="xs" name="q" value="{{ t }}"{{ t|lang }}>{{ t }}</button>{% endfor %}
+</form>
+{% endif %}
 <form method="get" class="bar" data-autosubmit>
   <select class="input auto" data-size="sm" name="fmt" aria-label="Format">
     <option value="">Any format</option>

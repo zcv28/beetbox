@@ -35,7 +35,7 @@ import time
 from collections import Counter
 from typing import Any
 
-from . import beets_ctx, discography
+from . import beets_ctx, discography, spelling
 from .rank import audio_count, for_search, rank
 from .sources import Source, SourceError
 from .state import State
@@ -303,12 +303,13 @@ def spellings(w: dict[str, Any]) -> int:
     return _queries(w)[1]
 
 
+def clean(s: str) -> str:
+    """Search text without punctuation: Soulseek drops words starting with "-" and
+    matches whole words only."""
+    return " ".join(re.sub(r"[^\w\s]+", " ", s or "").split())
+
+
 def _queries(w: dict[str, Any]) -> tuple[list[str], int]:
-
-    def clean(s: str) -> str:
-        # Soulseek drops words starting with "-" and matches whole words only.
-        return " ".join(re.sub(r"[^\w\s]+", " ", s).split())
-
     def bare(s: str) -> str:
         return BRACKETS.sub(" ", s or "")
 
@@ -321,12 +322,19 @@ def _queries(w: dict[str, Any]) -> tuple[list[str], int]:
         if album_part and len(q) >= 3 and q.casefold() not in (x.casefold() for x in out):
             out.append(q)
 
-    for a, b in ((artist, album), (artist_o, album_o), (artist, w["album_original"])):
+    spelled = [(artist, album), (artist_o, album_o), (artist, w["album_original"])]
+    # Known only by its name in its own script: uploaders often share it under a
+    # romanized one, so a machine reading stands in for that.
+    written = discography.written(album) and discography.written(album_o)
+    album_r = spelling.reading(album_o) if written else ""
+    if album_r:
+        spelled.append((spelling.romanized(artist, artist_o), album_r))
+    for a, b in spelled:
         add(f"{a} {b}", b)
     names = len(out)
-    for a, b in ((artist, bare(album)), (artist_o, bare(album_o))):
-        add(f"{a} {b}", clean(b))
-    for b in dict.fromkeys((clean(bare(album)), clean(bare(album_o)))):
+    for a, b in spelled[:2] + spelled[3:]:
+        add(f"{a} {bare(b)}", clean(bare(b)))
+    for b in dict.fromkeys(clean(bare(b)) for _, b in spelled[:2] + spelled[3:]):
         if distinctive(b):
             add(b, b)
     return out, names

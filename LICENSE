@@ -23,6 +23,4 @@ SOFTWARE.
 ---------------------------------------------------------------------------
 Third-party files:
 
-src/beetbox/static/min.css  - min.css, Copyright 2014 Owen Versteeg, MIT
-                               (dark colour scheme as used on niki.moe)
 src/beetbox/static/htmx.min.js - htmx 2.0.4, Copyright Big Sky Software, BSD-2-Clause

@@ -12,7 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .discography import norm
+from . import spelling
+from .discography import norm, written
 
 COMPILATION_WORDS = ("various", "variousartists", "va", "omnibus", "compilation")
 
@@ -26,11 +27,14 @@ class Pick:
 
 
 def _names(*values: str) -> list[str]:
-    out = []
+    """The names to look for, as written and, when none is romanized, read in romaji."""
+    out: list[str] = []
+    values = tuple(v for v in values if v and norm(v))
+    if values and all(written(v) for v in values):
+        values += (spelling.reading(values[0]),)
     for v in values:
-        n = norm(v)
-        if len(n) >= 2 and n not in out:
-            out.append(n)
+        if v and norm(v) and spelling.key(v) not in (spelling.key(o) for o in out):
+            out.append(v)
     return out
 
 
@@ -40,12 +44,13 @@ def _bitrate(offer: dict[str, Any]) -> int:
 
 def score(offer: dict[str, Any], want: dict[str, Any]) -> Pick:
     """How well one offer fits the request, and whether to take it unasked."""
-    path = norm(offer.get("folder") or offer.get("path") or "")
+    raw = offer.get("folder") or offer.get("path") or ""
+    path = norm(raw)
     why: list[str] = []
     albums = _names(want.get("album", ""), want.get("album_original", ""))
     artists = _names(want.get("artist", ""), want.get("artist_original", ""))
-    album_hit = any(a in path for a in albums)
-    artist_hit = any(a in path for a in artists)
+    album_hit = any(spelling.in_path(a, raw) for a in albums)
+    artist_hit = any(spelling.in_path(a, raw) for a in artists)
     s = 0.0
     if album_hit:
         s += 10
@@ -112,7 +117,7 @@ def score(offer: dict[str, Any], want: dict[str, Any]) -> Pick:
         confident = album_hit and count_ok and quality_ok
     else:
         confident = (
-            album_hit and artist_hit and quality_ok and len(albums[0] if albums else "") >= 4
+            album_hit and artist_hit and quality_ok and len(norm(albums[0]) if albums else "") >= 4
         )
         if album_hit and not confident and quality_ok:
             why.append("tracklist unknown and the artist isn't named")
@@ -148,8 +153,8 @@ def audio_count(files: list[dict[str, Any]]) -> int:
 
 
 def _search_score(offer: dict[str, Any], words: list[str]) -> float:
-    path = norm(offer.get("folder") or offer.get("path") or "")
-    s = 6 * (sum(1 for w in words if w in path) / len(words)) if words else 0.0
+    path = offer.get("folder") or offer.get("path") or ""
+    s = 6 * (sum(1 for w in words if spelling.in_path(w, path)) / len(words)) if words else 0.0
     rate = _bitrate(offer)
     if offer.get("lossless"):
         s += 4
@@ -185,5 +190,9 @@ def strengths(offer: dict[str, Any]) -> list[str]:
 
 def for_search(offers: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
     """A search by hand, best copy first: the words searched for, quality, availability."""
-    words = [w for w in (norm(t) for t in text.split()) if len(w) >= 2]
+    words = [w for w in text.split() if norm(w)]
+    # Folders shared under the romanized name count too.
+    words += [
+        w for w in spelling.reading(text).split() if spelling.key(w) not in map(spelling.key, words)
+    ]
     return sorted(offers, key=lambda o: -_search_score(o, words))

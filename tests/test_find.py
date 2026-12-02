@@ -401,3 +401,14 @@ def test_old_addresses_redirect(slsk):
     r = c.get("/soulseek/s/s1", follow_redirects=False)
     assert r.headers["location"] == "/get/find/s/s1"
     assert c.get("/soulseek/transfers", follow_redirects=False).headers["location"] == "/get/coming"
+
+
+def test_search_page_suggests_a_romanized_search(slsk):
+    c, fake, _ = slsk
+    fake.search_state = lambda sid: {
+        "id": sid,
+        "searchText": "ナナヲアカリ ぴ",
+        "state": "Completed",
+    }
+    page = c.get("/get/find/s/s1")
+    assert "Also try" in page.text and 'value="Nanawoakari pi"' in page.text

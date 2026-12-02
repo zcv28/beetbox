@@ -13,7 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from .. import acquire, catalog, discography, rank
+from .. import acquire, catalog, discography, rank, spelling
 from ..slskd import QUEUE_CHOICES, SEARCH_DEFAULTS, SPEED_CHOICES, WAIT_CHOICES
 from ..sources import Source, SourceError
 from ..web import flash, is_fragment, partial, redirect, render, toast, wanted_cover
@@ -105,6 +105,24 @@ def _release(request: Request, artist: str, album: str, w: int | None) -> dict |
     if album.strip():
         return {"artist": artist.strip(), "album": album.strip(), "w": None}
     return None
+
+
+def other_spellings(text: str, release: dict | None) -> list[str]:
+    """Other ways to search for the same thing: for a release, the texts the Get engine
+    would try under its other names; otherwise the text read out in romaji."""
+    if release:
+        req = release["w"] or {}
+        w = {
+            "artist": release["artist"],
+            "album": release["album"],
+            "artist_original": req.get("artist_original") or "",
+            "album_original": req.get("album_original") or "",
+        }
+        texts = acquire.queries(w)[: acquire.spellings(w)]
+    else:
+        texts = [acquire.clean(spelling.reading(text))]
+    seen = {spelling.key(acquire.clean(text))}
+    return [t for t in texts if len(t) >= 3 and spelling.key(t) not in seen][:3]
 
 
 def group_searches(state, searches: list[dict]) -> list[dict]:
@@ -267,11 +285,13 @@ def search_page(request: Request, search_id: str, fmt: str = "", free: str = "")
     except SourceError as e:
         flash(request, str(e), "warn")
         return redirect("/get/find?by=hand")
+    release = _search_release(request, search_id)
     return render(
         request,
         "find/search.html",
         nav="get",
-        release=_search_release(request, search_id),
+        release=release,
+        spellings=other_spellings(info.get("text") or "", release),
         search=info,
         groups=offers,
         search_id=search_id,
