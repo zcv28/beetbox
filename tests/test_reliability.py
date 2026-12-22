@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 
 import pytest
@@ -12,6 +13,7 @@ from beetbox import acquire, beets_ctx, importer
 from beetbox.auth import TrustedProxies, attempt_keys
 from beetbox.inbox import deletable
 from beetbox.routes.events import versions
+from beetbox.state import State
 
 from conftest import make_album
 from test_get import app, engine, offer, transfer, want  # noqa: F401
@@ -277,6 +279,28 @@ def test_a_full_disk_does_not_stop_the_queue(app, monkeypatch):  # noqa: F811
         jobs.stop()
     assert until(lambda: not jobs.alive())
     assert client.get("/healthz").status_code == 503
+
+
+def test_reading_the_same_thing_from_two_threads(tmp_path):
+    st = State(tmp_path / "state.db")
+    ids = [st.create_job("noop", f"job {i}", {"n": i}) for i in range(4)]
+    wrong, end = [], time.monotonic() + 1.5
+
+    def read(n):
+        while time.monotonic() < end and not wrong:
+            try:
+                job = st.job(ids[n])
+                if job is None or job["params"] != {"n": n}:
+                    wrong.append(job)
+            except Exception as e:  # noqa: BLE001 - whatever it is, it is the failure
+                wrong.append(e)
+
+    threads = [threading.Thread(target=read, args=(n,)) for n in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not wrong
 
 
 def test_a_job_that_exits_has_failed(app):  # noqa: F811

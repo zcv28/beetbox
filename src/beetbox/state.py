@@ -235,6 +235,19 @@ FOLDER_JSON = (
 FOLDER_JSON_LISTS = ("tasks", "files", "library", "kept")
 
 
+class Result:
+    """What a query gave, complete: used like a cursor, but no longer tied to the database."""
+
+    def __init__(self, rows: list[sqlite3.Row], lastrowid: int | None, rowcount: int):
+        self._rows, self.lastrowid, self.rowcount = rows, lastrowid, rowcount
+
+    def fetchall(self) -> list[sqlite3.Row]:
+        return self._rows
+
+    def fetchone(self) -> sqlite3.Row | None:
+        return self._rows[0] if self._rows else None
+
+
 class State:
     def __init__(self, path: Path | str):
         if str(path) != ":memory:":
@@ -272,9 +285,12 @@ class State:
                 "UPDATE wanted SET status='arrived' WHERE status IN ('lookup','importing')"
             )
 
-    def _exec(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
+    def _exec(self, sql: str, args: tuple = ()) -> Result:
+        # The rows are read before the lock is let go: another thread that runs the same
+        # query on this connection would change them while they are read.
         with self._lock:
-            return self._conn.execute(sql, args)
+            cur = self._conn.execute(sql, args)
+            return Result(cur.fetchall(), cur.lastrowid, cur.rowcount)
 
     # ----------------------------------------------------------------- folders
 
