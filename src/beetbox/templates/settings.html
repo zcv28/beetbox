@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import alert, icon, status %}
+{% block title %}Settings{% endblock %}
+{% block status %}Changes apply as soon as you save them{% endblock %}
+{% macro notes(f) -%}
+{% if f.error %}<p class="field-error" id="{{ f.knob.name }}-note">{{ f.error }}.</p>
+{% elif f.knob.hint or f.locked %}<p class="hint" id="{{ f.knob.name }}-note">{{ f.knob.hint }}{% if f.locked %} <span class="nowrap">{{ icon('lock', 'icon inline-icon') }}Set by <code>{{ f.knob.env }}</code></span>{% endif %}</p>{% endif %}
+{%- endmacro %}
+{% block content %}
+{% if groups|map(attribute='fields')|sum(start=[])|selectattr('error')|list %}{% call alert('warn', 'Nothing was saved') %}Correct the fields marked below, then save again.{% endcall %}{% endif %}
+<form method="post" action="/settings" class="settings">
+  {% for g in groups %}
+  <section class="settings-group" aria-labelledby="g-{{ loop.index }}">
+    <div class="settings-about"><h2 id="g-{{ loop.index }}">{{ g.title }}</h2>{% if g.about %}<p class="hint">{{ g.about }}</p>{% endif %}{% if g.title == 'Backups' %}<p class="hint"><a href="/settings/backups">Go back to a backup</a></p>{% endif %}</div>
+    <div class="settings-fields">
+      {% for f in g.fields %}{% set k = f.knob %}
+      {% if k.kind == 'bool' %}
+      <div class="setting">
+        <label class="checkbox-item"><input class="checkbox" type="checkbox" name="{{ k.name }}" value="1"{% if f.value %} checked{% endif %}{% if f.locked %} disabled{% endif %}{% if k.hint or f.locked %} aria-describedby="{{ k.name }}-note"{% endif %}>{{ k.label }}</label>
+        <div class="setting-note">{{ notes(f) }}</div>
+      </div>
+      {% elif k.kind == 'order' %}
+      <fieldset class="setting"{% if f.locked %} disabled{% endif %}>
+        <legend class="label">{{ k.label }}</legend>
+        <ol class="order-list" data-order>
+          {% for value, label, on in f['items'] %}
+          <li><label class="checkbox-item"><input class="checkbox" type="checkbox" name="{{ k.name }}" value="{{ value }}"{% if on %} checked{% endif %}>{{ label }}</label>
+            <span class="spacer"></span>
+            <button class="btn" type="button" data-variant="ghost" data-size="icon-xs" data-order-move="-1" aria-label="Move {{ label }} up" title="Move up">{{ icon('arrow-up') }}</button>
+            <button class="btn" type="button" data-variant="ghost" data-size="icon-xs" data-order-move="1" aria-label="Move {{ label }} down" title="Move down">{{ icon('arrow-down') }}</button></li>
+          {% endfor %}
+        </ol>
+        {{ notes(f) }}
+      </fieldset>
+      {% else %}
+      <div class="setting">
+        <label class="label" for="s-{{ k.name }}">{{ k.label }}</label>
+        {% if k.kind == 'choice' %}
+        <select class="input auto" id="s-{{ k.name }}" name="{{ k.name }}"{% if f.locked %} disabled{% endif %}>{% for value, label in k.choices %}<option value="{{ value }}"{% if value == f.value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+        {% elif k.kind == 'int' %}
+        <span class="inline-field"><input class="input setting-number" data-mono type="number" inputmode="numeric" id="s-{{ k.name }}" name="{{ k.name }}" value="{{ f.value }}" min="{{ k.low }}" max="{{ k.high }}" required{% if f.locked %} disabled{% endif %}{% if f.error %} aria-invalid="true"{% endif %}{% if k.hint or f.locked or f.error %} aria-describedby="{{ k.name }}-note"{% endif %}><span class="hint">{{ k.unit }}</span></span>
+        {% else %}
+        <input class="input setting-text" type="text" id="s-{{ k.name }}" name="{{ k.name }}" value="{{ f.value }}" autocomplete="off" spellcheck="false"{% if f.locked %} disabled{% endif %}{% if k.hint or f.locked or f.error %} aria-describedby="{{ k.name }}-note"{% endif %}>
+        {% endif %}
+        {{ notes(f) }}
+      </div>
+      {% endif %}
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+  <div class="sticky-bar"><span class="hint">Sign-in, folders and keys are set in the compose file.</span><span class="spacer"></span><button class="btn" data-size="sm">Save settings</button></div>
+</form>
+
+<section class="settings-group" aria-labelledby="h-where">
+  <div class="settings-about"><h2 id="h-where">Where notifications go</h2><p class="hint">Any of these, or all of them at once.</p></div>
+  <div class="settings-fields">
+    <div class="table-container" data-density="compact"><table class="table stack-sm">
+      <thead><tr><th class="table-head">Goes to</th><th class="table-head">State</th><th class="table-head"><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+      {% for s in services %}
+      <tr class="table-row">
+        <td class="table-cell col-main"><span class="strong">{{ s.name }}</span>{% if not s.on %}<p class="hint">Set <code>{{ s.env }}</code> in the compose file</p>{% elif s.error %}<p class="hint">The last message waits: {{ s.error }}</p>{% endif %}</td>
+        <td class="table-cell">{% if s.error %}{{ status('attention', 'Not working') }}{% elif s.on %}{{ status('done', 'On') }}{% else %}{{ status('off', 'Off') }}{% endif %}</td>
+        <td class="table-cell col-actions"></td>
+      </tr>
+      {% endfor %}
+      {% for b in browsers %}
+      <tr class="table-row" data-push-endpoint="{{ b.endpoint }}">
+        <td class="table-cell col-main"><span class="strong">{{ b.label }}</span> <span class="hint" data-push-here hidden>(this browser)</span><p class="hint">{% if b.error %}The last message waits: {{ b.error }}{% else %}Added {{ b.added|ts }}{% endif %}</p></td>
+        <td class="table-cell">{{ status('attention', 'Not working') if b.error else status('done', 'On') }}</td>
+        <td class="table-cell col-actions"><form class="inline" method="post" action="/settings/push/remove"><input type="hidden" name="endpoint" value="{{ b.endpoint }}"><button class="btn" data-variant="ghost" data-size="xs" aria-label="Remove {{ b.label }}">Remove</button></form></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    <div class="bar" data-push="{{ push_key }}">
+      <button class="btn" type="button" data-variant="outline" data-size="sm" data-push-on hidden>Turn on in this browser</button>
+      {% if browsers or services|selectattr('on')|list %}<form class="inline" method="post" action="/settings/notify-test"><button class="btn" data-variant="outline" data-size="sm">Send a test</button></form>{% endif %}
+      <span class="hint" data-push-text role="status"></span>
+    </div>
+  </div>
+</section>
+{% endblock %}

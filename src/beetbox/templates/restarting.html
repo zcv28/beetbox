@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Starting over{% endblock %}
+{% block status %}The backup is being put back{% endblock %}
+{% block content %}
+<p class="lead" role="status" data-restarting="/settings/backups"><span class="loading">beetbox is starting over. This page opens again by itself, usually within half a minute.</span></p>
+<p class="hint">If it doesn't, <a href="/settings/backups">open Backups</a>.</p>
+{% endblock %}

@@ -20,6 +20,8 @@ services:
       # SLSKD_API_KEY: your-slskd-api-key
       # FANARTTV_API_KEY: ""
       # DISCOGS_TOKEN: ""
+      # BEETBOX_NTFY_URL: https://ntfy.sh/your-topic
+      # BEETBOX_DISCORD_WEBHOOK: ""
       # EXTRA_PIP_PACKAGES: "beets-beatport4 requests-oauthlib"
       # all settings: docs/configuration.md
     volumes:

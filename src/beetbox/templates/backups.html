@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import alert, back, empty, status %}
+{% block title %}Backups{% endblock %}
+{% block header %}{% endblock %}
+{% block content %}
+{{ back('/settings', 'Settings') }}
+<header class="page-header">
+  <h1>Backups</h1>
+  <p class="page-description">Copies of the library database and beetbox's own state{% if hours %}, one every {{ hours }} hours{% endif %}</p>
+</header>
+{% if last and last.error %}{% call alert('warn', "The backup wasn't restored") %}{{ last.error }}. Nothing was changed.{% endcall %}
+{% elif last %}{% call alert('ok', 'A backup was restored') %}The one from {{ last['from'] }}.{% if last.kept %} What was there before is kept as {{ last.kept }}, in case you want it back.{% endif %}{% endcall %}{% endif %}
+<p class="lead">Going back to one restores what beets and beetbox knew then: tags in the library, requests, settings. Your music files aren't touched, so albums imported since are on disk but no longer in the library, and ones renamed since have to be imported again.</p>
+<form class="bar" method="post" action="/settings/backups/now"><button class="btn" data-variant="outline" data-size="sm">Make a copy now</button><span class="hint">The oldest goes when there are more than you keep.</span></form>
+{% if copies %}
+<div class="table-container" data-density="compact"><table class="table stack-sm">
+  <thead><tr><th class="table-head">Made</th><th class="table-head">Library</th><th class="table-head hide-sm">Size</th><th class="table-head"><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>{% for c in copies %}
+  <tr class="table-row">
+    <td class="table-cell col-main"><span class="strong">{{ c.at|ts }}</span><p class="hint mono">{{ c.name }}</p></td>
+    <td class="table-cell">{% if c.ok %}{{ c.albums|plural('album') }}<p class="hint">{{ c.tracks|plural('track') }}</p>{% else %}{{ status('attention', "Can't be read") }}{% endif %}</td>
+    <td class="table-cell hide-sm mono">{{ c.size|size }}</td>
+    <td class="table-cell col-actions"><span class="row-actions">{% if c.ok %}<form class="inline" method="post" action="/settings/backups/restore" hx-boost="false" data-confirm="Go back to the backup from {{ c.name }} ({{ c.albums|plural('album') }})? beetbox copies what is there now first, then starts over; that takes a few seconds." data-confirm-button="Go back to it"><input type="hidden" name="name" value="{{ c.name }}"><button class="btn" data-variant="outline" data-tone="destructive" data-size="xs" {% if busy %}disabled title="Wait until the running jobs are done"{% endif %} aria-label="Go back to the backup from {{ c.name }}">Go back to it</button></form>{% endif %}</span></td>
+  </tr>{% endfor %}</tbody>
+</table></div>
+{% if busy %}<p class="hint">A job is running: going back to a backup has to wait until it is done.</p>{% endif %}
+{% else %}
+{% call empty() %}No backups yet. The first one is made soon after beetbox starts.{% endcall %}
+{% endif %}
+{% endblock %}

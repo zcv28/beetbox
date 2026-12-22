@@ -37,8 +37,9 @@
     </li>
     {% endfor %}
   </ul>
+  {% if looking %}<p class="hint"><a href="/get/coming#h-looking">Still looking for {{ looking }} more</a></p>{% endif %}
   <p class="more-link"><a href="/get/coming">Everything coming in{{ icon('arrow-right') }}</a></p>
   {% else %}
-  <p class="hint">Nothing is downloading.{% if sources_enabled %} Get an album from <a href="/get/missing">Missing</a>, or <a href="/get/find">find one by hand</a>.{% endif %}</p>
+  <p class="hint">Nothing is downloading.{% if looking %} <a href="/get/coming#h-looking">Still looking for {{ looking|plural('album') }}</a>.{% endif %}{% if sources_enabled %} Get an album from <a href="/get/missing">Missing</a>, or <a href="/get/find">find one by hand</a>.{% endif %}</p>
   {% endif %}
 </section>

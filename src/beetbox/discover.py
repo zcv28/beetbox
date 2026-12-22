@@ -255,6 +255,6 @@ def register_jobs(jobs: JobQueue, settings: Settings, client_factory=None) -> No
     @jobs.register(SYNC_KIND, lane="net")
     def listenbrainz_sync(ctx: JobContext) -> None:
         if not settings.listenbrainz_user:
-            raise ListenBrainzError("set LISTENBRAINZ_USER first")
+            raise ListenBrainzError("enter your ListenBrainz name in Settings first")
         client = (client_factory or Client)()
         sync(ctx.state, client, settings.listenbrainz_user, ctx.log)

@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from .. import beets_ctx, discography
 from ..catalog import KINDS, NAMES, SOURCES, Catalog, CatalogError, artist_url, valid
 from ..discography import norm
+from ..follow import button
 from ..web import HERE, flash, partial, redirect, render
 
 router = APIRouter(prefix="/get")
@@ -141,6 +142,7 @@ def _origin_label(request: Request, url: str) -> str:
         "/": "Home",
         "/get/discover": "Discover",
         "/get/coming": "Coming in",
+        "/get/following": "Following",
         "/get/missing": "Missing",
         "/library": "Library",
     }
@@ -288,6 +290,14 @@ def artist_page(
         kinds=discography.KINDS,
         picked=picked,
         url=artist_url(source, artist_id),
+        follow=button(
+            request,
+            "label" if info.get("detail") == "Label" else "artist",
+            source,
+            artist_id,
+            in_library or info["name"],
+            info.get("original") or "",
+        ),
     )
 
 

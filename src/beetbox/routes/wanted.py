@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-from .. import acquire, beets_ctx, catalog, discography, discover
+from .. import acquire, beets_ctx, catalog, discography, discover, upgrades
 from ..sources import SourceError
 from ..web import flash, is_fragment, partial, redirect, render, toast
 
@@ -296,7 +296,8 @@ def get_better_copies(request: Request, album_id: list[int] = Form([]), back: st
     for aid in album_id:
         album = lib.get_album(aid)
         if album is not None:
-            results.append(acquire.from_album(state, album))
+            broken = upgrades.is_broken(lib, state, aid)
+            results.append(acquire.from_album(state, album, broken))
     acq.wake()
     back = _back(back, "/insights/upgrades")
     if not results:
@@ -320,7 +321,8 @@ def get_better_copy(request: Request, album_id: int, back: str = Form("/insights
     album = beets_ctx.lib().get_album(album_id)
     if album is None:
         raise HTTPException(404, "album not found")
-    wid, created = acquire.from_album(request.app.state.state, album)
+    st = request.app.state.state
+    wid, created = acquire.from_album(st, album, upgrades.is_broken(beets_ctx.lib(), st, album.id))
     acq.wake()
     w = request.app.state.state.wanted(wid)
     title = (
@@ -366,6 +368,9 @@ def _restart(state, w: dict) -> None:
         query_idx=0,
         attempts=0,
         researched=0,
+        retries=0,
+        next_try=None,
+        quiet=0,
         search_id="",
         error=None,
     )

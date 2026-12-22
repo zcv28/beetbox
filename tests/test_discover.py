@@ -295,4 +295,4 @@ def test_discover_page_reads_when_due_and_explains_setup(app, client, env, monke
     monkeypatch.delenv("LISTENBRAINZ_USER")
     bare = TestClient(create_app(Settings.from_env(), background=False))
     bare.post("/login", data={"password": "secret"})
-    assert "LISTENBRAINZ_USER" in bare.get("/get/discover").text
+    assert "ListenBrainz name" in bare.get("/get/discover").text

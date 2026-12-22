@@ -3,5 +3,5 @@
 {% set s = get_summary(request) %}
 <header class="page-header">
   <h1>Get</h1>
-  <p class="page-description">{% if s.needs %}<a href="/get/coming">{{ s.needs }} need{{ 's' if s.needs == 1 }} you</a>{% endif %}{% if s.needs and s.moving %} · {% endif %}{% if s.moving %}{{ s.moving }} on {{ 'its' if s.moving == 1 else 'their' }} way{% endif %}{% if not s.needs and not s.moving %}Nothing is coming in{% endif %}</p>
+  <p class="page-description">{% if s.needs %}<a href="/get/coming">{{ s.needs }} need{{ 's' if s.needs == 1 }} you</a>{% endif %}{% if s.needs and s.moving %} · {% endif %}{% if s.moving %}{{ s.moving }} on {{ 'its' if s.moving == 1 else 'their' }} way{% endif %}{% if s.looking %}{% if s.needs or s.moving %} · {% endif %}still looking for {{ s.looking }}{% endif %}{% if not s.needs and not s.moving and not s.looking %}Nothing is coming in{% endif %}</p>
 </header>

@@ -1,0 +1,9 @@
+{# Follow or unfollow an artist or a label, in place. #}
+{% if follow %}
+<form class="inline" method="post" action="/get/follow{{ '/' ~ follow.follow.id ~ '/stop' if follow.follow }}" hx-post="/get/follow{{ '/' ~ follow.follow.id ~ '/stop' if follow.follow }}" hx-swap="outerHTML">
+  {% for k in ('kind', 'source', 'ref', 'name', 'original') %}<input type="hidden" name="{{ k }}" value="{{ follow[k] }}">{% endfor %}
+  <input type="hidden" name="in_place" value="1">
+  {% if follow.follow %}<button class="btn" data-variant="outline" data-size="sm" title="New releases {{ 'are fetched for you' if follow.follow.mode == 'get' else 'are listed under Following' }}">Unfollow</button>
+  {% else %}<button class="btn" data-variant="outline" data-size="sm" title="Get what comes out from now on; older releases stay under Missing">Follow</button>{% endif %}
+</form>
+{% endif %}

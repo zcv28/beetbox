@@ -94,6 +94,7 @@ def test_every_page_renders_with_balanced_html(env, fake_source):
         "/jobs?console=1&cmd=ls",
         "/jobs?dismissed=true",
         "/jobs",
+        "/settings",
         f"/jobs/{job}",
     ]
     for url in pages:

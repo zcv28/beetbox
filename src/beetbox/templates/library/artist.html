@@ -21,6 +21,7 @@
       {% endfor %}
       {% for r in gaps %}<a class="btn" data-variant="outline" data-size="sm" href="/get/artist/{{ r.source }}/{{ r.artist_id }}?name={{ artist|q }}" title="Every release {{ r.source_name }} lists, to pick from">All releases{{ ' on ' ~ r.source_name if gaps|length > 1 }}</a>{% endfor %}
       {% if not gaps %}<a class="btn" data-variant="outline" data-size="sm" href="/get/find?q={{ artist|q }}" title="Their albums weren't tagged from a catalogue, so look them up by name">Find all their releases</a>{% endif %}
+      {% if follow %}{% include "get/_follow.html" %}{% endif %}
       <a class="btn" data-variant="outline" data-size="sm" href="/artwork/artist?name={{ artist|q }}">Change picture</a>
     </div>
   </div>

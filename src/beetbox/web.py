@@ -159,6 +159,7 @@ templates.env.globals["lyric_lines"] = grouped
 templates.env.globals["wanted_label"] = acquire.label
 templates.env.globals["wanted_stage"] = acquire.stage
 templates.env.globals["wanted_detail"] = acquire.detail
+templates.env.globals["looks_again"] = acquire.looks_again
 templates.env.globals["wanted_reason"] = acquire.reason
 templates.env.globals["history_view"] = history_view
 
@@ -176,7 +177,8 @@ def get_summary(request: Request) -> dict[str, int]:
 
     items = coming(request.app)
     needs = sum(1 for i in items if i["group"] == "needs")
-    return {"needs": needs, "moving": len(items) - needs}
+    looking = sum(1 for i in items if i["group"] == "looking")
+    return {"needs": needs, "looking": looking, "moving": len(items) - needs - looking}
 
 
 templates.env.globals["get_summary"] = get_summary

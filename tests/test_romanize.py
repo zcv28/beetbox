@@ -603,6 +603,7 @@ def test_romanize_by_hand_starts_from_a_reading_and_can_be_undone(app, client, e
         "written": "ヨルシカ",
         "value": "Yorushika",
         "guess": False,
+        "read": "",
     }
     page = client.get(f"/library/album/{album.id}/romanize").text
     assert "Check the machine readings" in page and 'value="Ni Ninshou"' in page
@@ -812,3 +813,119 @@ def test_mbsync_keeps_names_no_source_has(app, client, env, monkeypatch):
     client.post(f"/library/album/{album.id}/run", data={"action": "mbsync"})
     run_jobs(app)
     assert lib.get_album(album.id).album == "Everyday Vanishing"
+
+
+# ------------------------------------------------- preview, and your readings
+
+
+def _preview(app, client, **data):
+    client.post("/library/romanize", data={"preview": "1", "dictionary": "1", **data})
+    run_jobs(app)
+    return app.state.state.meta(romanize.PREVIEW_KEY)
+
+
+def _choose(client, plan, key, new, on="1"):
+    data = {"plan": plan["id"], "key": key, "new": new, "on": on}
+    return client.post("/library/romanize/preview/choose", data=data)
+
+
+def test_preview_changes_nothing_until_it_is_applied(app, client, env):
+    lib = beets_ctx.lib()
+    a = _as_is(env, "a", "日常消滅", title="火星人", language="jpn")
+    b = _as_is(env, "b", "さよなら")
+    plan = _preview(app, client)
+    assert lib.get_album(a).album == "日常消滅"
+    page = client.get("/library/romanize/preview").text
+    assert "Nichijou Shoumetsu" in page and "Kaseinin" in page and "3 of 3 names" in page
+    assert "A preview is waiting" in client.get("/library/romanize").text
+
+    keys = {r["was"]: r["key"] for r in romanize.preview_rows(plan)}
+    assert "2 of 3" in _choose(client, plan, keys["さよなら"], "Sayonara", on="").text
+    _choose(client, plan, keys["火星人"], "Kaseijin")
+    page = client.get("/library/romanize/preview").text  # kept when the page is opened again
+    assert "2 of 3 names" in page and 'value="Kaseijin"' in page
+
+    r = client.post(
+        "/library/romanize/preview/apply",
+        data={"plan": plan["id"], "write": "1", "remember": "1"},
+        follow_redirects=False,
+    )
+    job = int(r.headers["location"].rsplit("/", 1)[1])
+    run_jobs(app)
+    assert app.state.state.job(job)["status"] == "done", app.state.state.job(job)["log"]
+    album = lib.get_album(a)
+    assert (album.album, album.album_original) == ("Nichijou Shoumetsu", "日常消滅")
+    item = album.items()[0]
+    assert (item.title, item.title_original) == ("Kaseijin", "火星人")
+    assert lib.get_album(b).album == "さよなら" and "album_original" not in lib.get_album(b)
+    assert "No preview yet" in client.get("/library/romanize/preview").text
+    # The correction is remembered, also inside other names, and undo works as before.
+    assert romanize.reading("火星人の歌") == "Kaseijin no Uta"
+    client.post(f"/jobs/{job}/undo")
+    run_jobs(app)
+    assert lib.get_album(a).album == "日常消滅"
+
+
+def test_a_name_changed_since_the_preview_is_left_alone(app, client, env):
+    lib = beets_ctx.lib()
+    a = _as_is(env, "a", "日常消滅", title="さよなら", language="jpn")
+    plan = _preview(app, client)
+    album = lib.get_album(a)
+    album.album = "Mine"
+    album.store()
+    client.post("/library/romanize/preview/apply", data={"plan": plan["id"]})
+    run_jobs(app)
+    assert lib.get_album(a).album == "Mine"
+    assert lib.get_album(a).items()[0].title == "Sayonara"
+
+
+def test_a_preview_made_again_is_not_applied_unseen(app, client, env):
+    lib = beets_ctx.lib()
+    a = _as_is(env, "a", "日常消滅", language="jpn")
+    first = _preview(app, client)
+    client.post("/library/romanize/preview/apply", data={"plan": first["id"]})
+    state = app.state.state
+    state.set_meta(romanize.PREVIEW_KEY, {**first, "id": 999})  # replaced before it ran
+    run_jobs(app)
+    assert lib.get_album(a).album == "日常消滅"
+    assert "nothing was changed" in state.jobs(1, kind="romanize")[0]["error"]
+    r = client.post("/library/romanize/preview/apply", data={"plan": first["id"]})
+    assert "Look through it once more" in r.text
+
+
+def test_the_preview_says_where_names_come_from(app, client, env, monkeypatch):
+    fields = {"data_source": "VocaDB", "mb_albumid": "1", "language": "jpn"}
+    _as_is(env, "a", "火星人", title="さよなら", **fields)
+    roman = SimpleNamespace(album="Martian", artist="Artist a", tracks=[])
+    written = SimpleNamespace(album="火星人", artist="Artist a", tracks=[])
+    monkeypatch.setattr(romanize, "fetch_pair", lambda s, i: (roman, written))
+    plan = _preview(app, client)
+    assert [(r["new"], r["how"]) for r in romanize.preview_rows(plan)] == [
+        ("Sayonara", "Dictionary"),
+        ("Martian", "VocaDB"),
+    ]
+    page = client.get("/library/romanize/preview?how=VocaDB").text
+    assert "Martian" in page and 'value="Sayonara"' not in page
+
+
+def test_readings_corrected_by_hand_are_remembered(app, client, env):
+    a = _as_is(env, "a", "二人称", title="火星人", language="jpn")
+    item = beets_ctx.lib().get_album(a).items()[0]
+    data = {"album": "Nininshou", f"title-{item.id}": "Kaseinin", "remember": "1"}
+    client.post(f"/library/album/{a}/romanize/names", data=data)
+    assert app.state.state.meta(romanize.READINGS_KEY) == {"二人称": "Nininshou"}
+    assert romanize.reading("二人称") == "Nininshou"
+    page = client.get("/library/romanize").text
+    assert "Your readings" in page and "Nininshou" in page
+    client.post("/library/romanize/readings/remove", data={"written": "二人称"})
+    assert romanize.reading("二人称") == "Ni Ninshou"
+
+
+def test_your_readings_for_words_and_single_kanji(app, client):
+    add = "/library/romanize/readings"
+    client.post(add, data={"written": "月", "read": "Luna"})
+    client.post(add, data={"written": "東方紅", "read": "Touhou Kou"})
+    r = client.post(add, data={"written": "Latin", "read": "x"})
+    assert "nothing in Japanese" in r.text
+    assert romanize.reading("月") == "Luna"
+    assert "Luna" not in romanize.reading("月光")  # one kanji is only read so on its own

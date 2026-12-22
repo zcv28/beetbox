@@ -957,3 +957,27 @@
      status being in the header above. */
   .lead + .tab-status { margin-top: -0.5rem; }
 }
+
+/* ================================================================ settings */
+@layer app {
+  /* What a group is about on the left, its fields on the right; one column when narrow. */
+  .settings-group { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 1rem 2.5rem; padding: 1.5rem 0; border-top: 1px solid var(--border); }
+  .settings-group:first-of-type { padding-top: 0.5rem; border-top: 0; }
+  .settings-about h2 { margin: 0 0 0.25rem; }
+  .settings-about .hint { margin: 0; }
+  .settings-fields { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; }
+  .setting .hint, .setting .field-error { margin: 0.25rem 0 0; }
+  .setting .inline-field .hint { margin: 0; }
+  .setting .label { margin-bottom: 0.375rem; }
+  .setting-note { padding-left: 1.625rem; }
+  .setting .inline-icon { margin-right: 0.25rem; }
+  .settings + .settings-group { margin-top: 2rem; }
+  .inline-field .input.setting-number { width: 7rem; }
+  .setting-text { max-width: 22rem; }
+  .order-list { max-width: 22rem; margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+  .order-list > li { display: flex; align-items: center; gap: 0.25rem; padding: 0.25rem 0.5rem 0.25rem 0.75rem; }
+  .order-list > li + li { border-top: 1px solid var(--border); }
+  .order-list > li:first-child [data-order-move="-1"], .order-list > li:last-child [data-order-move="1"] { visibility: hidden; }
+  fieldset.setting:disabled .order-list { opacity: 0.6; }
+  @media (max-width: 767px) { .settings-group { grid-template-columns: minmax(0, 1fr); } }
+}

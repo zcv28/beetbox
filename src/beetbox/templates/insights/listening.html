@@ -10,7 +10,7 @@
 {% set tab = 'listening' %}{% include "insights/_tabs.html" %}
 <div class="tab-content">
 {% if not enabled %}
-{% call alert('info', "Jellyfin isn't connected") %}Listening stats come from Jellyfin's play counts. Set <code>JELLYFIN_URL</code> (for example <code>http://jellyfin:8096</code>) and <code>JELLYFIN_API_KEY</code> (Jellyfin: Dashboard → API Keys). With several Jellyfin users, also set <code>JELLYFIN_USER</code>.{% endcall %}
+{% call alert('info', "Jellyfin isn't connected") %}Listening stats come from Jellyfin's play counts. Set <code>JELLYFIN_URL</code> (for example <code>http://jellyfin:8096</code>) and <code>JELLYFIN_API_KEY</code> (Jellyfin: Dashboard → API Keys). With several Jellyfin users, pick yours in <a href="/settings">Settings</a>.{% endcall %}
 {% elif not synced %}
 {% call alert('wip') %}Reading play counts from Jellyfin for the first time. Reload the page when the job is done.{% if last_job %} <a href="/jobs/{{ last_job.id }}">Job #{{ last_job.id }}</a>{% if last_job.status == 'failed' %}: {{ last_job.error }}{% endif %}{% endif %}{% endcall %}
 {% else %}

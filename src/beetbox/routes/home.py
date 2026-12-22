@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Request
 
-from .. import beets_ctx, discography, upgrades
+from .. import beets_ctx, discography, follow, upgrades
 from .. import library as libsvc
 from ..sources import coming
 from ..web import partial, render
@@ -102,6 +102,18 @@ def _now(app) -> dict:
                 "name": it["title"],
             }
         )
+    fresh = follow.news(state)
+    if fresh:
+        names = list(dict.fromkeys(r["follow"] for r in fresh))
+        needs.append(
+            {
+                "tone": "warning",
+                "title": f"{len(fresh)} new release{'s' if len(fresh) != 1 else ''} to decide on",
+                "detail": f"From {', '.join(names[:3])}{' and others' if len(names) > 3 else ''}",
+                "href": "/get/following",
+                "action": "Open",
+            }
+        )
     since = time.time() - RECENT_FAILURES
     for j in state.jobs(30, dismissed=False):
         if j["status"] == "failed" and (j["finished_at"] or 0) > since and j["kind"] != "preview":
@@ -117,7 +129,8 @@ def _now(app) -> dict:
             )
     return {
         "needs": needs,
-        "coming": [it for it in items if it["group"] != "needs"],
+        "coming": [it for it in items if it["group"] not in ("needs", "looking")],
+        "looking": sum(1 for it in items if it["group"] == "looking"),
         "running": len(app.state.jobs.running()),
         "pending": app.state.jobs.pending(),
         "review_states": REVIEW,
@@ -143,6 +156,9 @@ def _care(lib, state) -> list[dict]:
 
     if no_cover:
         rows.append(("No cover file", no_cover, albums(no_cover), "/library/covers?filter=nofile"))
+    for reason, label in (("damaged", "Damaged"), ("gone", "Files gone")):
+        if n := counts.get(reason):
+            rows.append((label, n, albums(n), f"/insights/upgrades?reason={reason}"))
     # A low bitrate is always lossy too: one row, with how many of them are low.
     if counts.get("lossy"):
         n, low = counts["lossy"], counts.get("bitrate") or 0

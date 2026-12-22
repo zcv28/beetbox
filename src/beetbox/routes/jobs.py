@@ -108,7 +108,7 @@ def jobs_pill(request: Request, since: float = 0):
     asked = [
         w
         for w in request.app.state.state.wanted_changed_since(since)
-        if w["status"] in ("done", "failed", "choosing", "review")
+        if w["status"] in ("done", "failed", "choosing", "review") and not w["quiet"]
     ]
     if asked:
         since = max([since, *(w["updated_at"] for w in asked)])

@@ -83,7 +83,8 @@ def requests_in_flight(app) -> list[dict]:
 
 
 # Coming in lists what needs you first, then what is moving, then what waits its turn.
-_ORDER = {"needs": 0, "moving": 1, "waiting": 2}
+# Last, what nobody shares now and is searched for again by itself.
+_ORDER = {"needs": 0, "moving": 1, "waiting": 2, "looking": 3}
 
 
 def _capital(text: str) -> str:
@@ -101,13 +102,13 @@ def _request_item(w: dict) -> dict:
         "artist": w["artist"],
         "group": "needs"
         if w["status"] in ASKS_YOU
-        else ("waiting" if w["status"] == "queued" else "moving"),
+        else {"queued": "waiting", "looking": "looking"}.get(w["status"], "moving"),
         "w": w,
         "tone": "",
         "reason": "",
         "primary": None,
     }
-    from ..acquire import reason
+    from ..acquire import looks_again, reason
 
     if w["status"] == "choosing":
         item.update(tone="warning", reason=reason(w))
@@ -121,6 +122,9 @@ def _request_item(w: dict) -> dict:
             reason=w["status_text"],
             primary={"label": "Search again", "post": f"/wanted/{wid}/retry"},
         )
+    elif w["status"] == "looking":
+        again = looks_again(w)
+        item.update(reason=f"Searches again {again}" if again else w["status_text"])
     elif w["status"] == "review":
         item.update(tone="info", reason=w["status_text"])
         if w["folder"]:
@@ -171,7 +175,7 @@ def coming(app) -> list[dict]:
     A request carries its download (if one is running); a download started by hand
     from Find is its own entry, named by the release its search was for when known.
     Each entry: kind ("request" or "download"), key, title, artist, group ("needs":
-    it stopped until you act; "moving"; "waiting"), tone and reason (why it needs you),
+    it stopped until you act; "moving"; "waiting"; "looking"), tone and reason (why it needs you),
     primary (its one main action: {"label", "href"} or {"label", "post"}), and ``w``
     (the request) or ``r`` (the download row). Home's "Needs you" reads the same groups.
     """

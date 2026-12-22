@@ -17,6 +17,8 @@ dependencies = [
   # Japanese to romaji for lyrics (MeCab + the small UniDic dictionary).
   "cutlet>=0.5",
   "unidic-lite>=1.0.8",
+  # Signs and encrypts notifications to browsers (web push).
+  "cryptography>=43",
 ]
 
 [project.optional-dependencies]

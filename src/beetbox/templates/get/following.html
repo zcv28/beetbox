@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import alert, cover, empty, icon, row_menu, status %}
+{% block title %}Following{% endblock %}
+{% block header %}{% include "get/_header.html" %}{% endblock %}
+{% block content %}
+{% set tab = 'following' %}{% include "get/_tabs.html" %}
+
+{% macro ids(r) %}<input type="hidden" name="follow_id" value="{{ r.follow_id }}"><input type="hidden" name="release_id" value="{{ r.release_id }}">{% endmacro %}
+
+{# Releases from who you follow, laid out like Missing and Discover. #}
+{% macro release_table(list, when='Released', act='') -%}
+<div class="table-container" data-density="compact"><table class="table stack-sm missing-table">
+  <thead><tr><th class="table-head cover-col"><span class="sr-only">Cover</span></th><th class="table-head">Release</th><th class="table-head hide-sm">{{ when }}</th><th class="table-head hide-sm">Type</th><th class="table-head"><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>
+  {% for r in list %}
+  <tr class="table-row">
+    <td class="table-cell cover-col">{{ cover(release_cover(r.source, r.id)) }}</td>
+    <td class="table-cell col-main">
+      <a class="strong" href="/get/release/{{ r.source }}/{{ r.id }}"{{ r.title|lang }}>{{ r.title }}</a>{% if r.original %}<span class="original"{{ r.original|lang }}>{{ r.original }}</span>{% endif %}
+      <p class="hint"><span{{ r.artist|lang }}>{{ r.artist }}</span>{% if r.follow_kind != 'artist' %} · {{ 'on' if r.follow_kind == 'label' else 'at' }} <span{{ r.follow|lang }}>{{ r.follow }}</span>{% endif %}</p>
+      {% if r.note %}<p class="hint">{{ r.note }}</p>{% endif %}
+      <p class="hint show-sm"><span class="mono">{{ r.date or '?' }}</span> · {{ r.type }}</p>
+    </td>
+    <td class="table-cell hide-sm nowrap mono">{{ r.date or '?' }}</td>
+    <td class="table-cell hide-sm hint">{{ r.type }}</td>
+    <td class="table-cell col-actions"><span class="row-actions">
+      {% if act == 'decide' %}
+      {% if get_enabled %}<span class="get-slot"><form class="inline" method="post" action="/get/following/get" hx-post="/get/following/get" hx-target="closest .get-slot" hx-swap="innerHTML">{{ ids(r) }}<button class="btn" data-variant="{{ 'default' if loop.first else 'outline' }}" data-size="xs" title="Search, download and import {{ r.title }}">Get</button></form></span>{% endif %}
+      <form class="inline" method="post" action="/get/following/dismiss" hx-post="/get/following/dismiss" hx-target="closest tr" hx-swap="delete">{{ ids(r) }}<button class="btn" data-variant="ghost" data-size="xs" aria-label="Dismiss {{ r.title }}">Dismiss</button></form>
+      {% elif act == 'state' and r.w %}{% set w = r.w %}{% include "wanted/_chip.html" %}
+      {% elif act == 'upcoming' %}<form class="inline" method="post" action="/get/following/dismiss" hx-post="/get/following/dismiss" hx-target="closest tr" hx-swap="delete">{{ ids(r) }}<button class="btn" data-variant="ghost" data-size="xs" aria-label="Dismiss {{ r.title }}">Dismiss</button></form>{% endif %}
+    </span></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{%- endmacro %}
+
+{% macro set(f, field, value, label, hint) %}<form method="post" action="/get/follow/{{ f.id }}/set"><input type="hidden" name="field" value="{{ field }}"><input type="hidden" name="value" value="{{ value }}"><button class="menu-item">{{ label }}<span class="hint">{{ hint }}</span></button></form>{% endmacro %}
+
+<div class="tab-content">
+<p class="lead">{% if get_enabled %}What comes out from now on by who you follow is fetched for you, and anything that may be yours already waits here.{% else %}What comes out from now on by who you follow is listed here.{% endif %} Older releases stay under <a href="/get/missing">Missing</a>.</p>
+
+{% if busy %}
+<div class="alert" data-status="info" role="status" hx-get="/get/following/busy" hx-trigger="refresh, every 10s [!document.hidden]" hx-swap="none" data-refresh="jobs">
+  <svg class="alert-icon spinner" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+  <div class="alert-content"><p class="alert-title">Checking for new releases</p><p class="alert-description">The page updates by itself when it's done.</p></div>
+</div>
+{% endif %}
+
+{% if news %}
+<section aria-labelledby="h-news">
+  <div class="section-head"><h2 id="h-news">For you to decide <span class="count">{{ news|length }}</span></h2></div>
+  {{ release_table(news, act='decide') }}
+</section>
+{% endif %}
+
+<section aria-labelledby="h-follows">
+  <div class="section-head">
+    <h2 id="h-follows">You follow{% if follows %} <span class="count">{{ follows|length }}</span>{% endif %}</h2>
+    {% if follows %}<span class="section-actions"><span class="hint">{% if hours %}Checked every {{ hours }} hours{% else %}Checked only when you ask{% endif %}</span>
+    <form class="inline" method="post" action="/get/following/check"><button class="btn" data-variant="outline" data-size="sm" {% if busy %}disabled{% endif %}>Check now</button></form></span>{% endif %}
+  </div>
+  <form class="toolbar" method="get" action="/get/following" role="search">
+    <select class="input auto" data-size="sm" name="kind" aria-label="What to follow">{% for k, label in kinds.items() %}<option value="{{ k }}" {% if k == kind %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <select class="input auto" data-size="sm" name="source" aria-label="Catalogue">{% for s in names if s in kind_sources.artist %}<option value="{{ s }}" {% if s == source %}selected{% endif %}>{{ names[s] }}</option>{% endfor %}</select>
+    <div class="input-group grow">{{ icon('search') }}<input class="input" type="search" name="q" value="{{ q }}" placeholder="Name" aria-label="Name to look up" required></div>
+    <button class="btn" data-variant="outline" data-size="sm">Look up</button>
+  </form>
+  <p class="hint">Labels are on MusicBrainz, VocaDB, TouhouDB and UtaiteDB; events, such as Comiket, only on the last three.</p>
+  {% if error %}{% call alert('warn', "Couldn't look that up") %}{{ error }}. Try again in a moment.{% endcall %}
+  {% elif q and not found %}{% call empty() %}{{ names[source] }} knows no {{ kinds[kind]|lower }} called {{ q }}.{% endcall %}
+  {% elif found %}
+  <div class="table-container" data-density="compact"><table class="table stack-sm">
+    <thead><tr><th class="table-head">Found on {{ names[source] }}</th><th class="table-head hide-sm">About</th><th class="table-head"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>{% for x in found %}
+    <tr class="table-row">
+      <td class="table-cell col-main"><span class="strong"{{ x.name|lang }}>{{ x.name }}</span>{% if x.original %}<span class="original"{{ x.original|lang }}>{{ x.original }}</span>{% endif %}</td>
+      <td class="table-cell hide-sm hint">{{ x.detail }}</td>
+      <td class="table-cell col-actions"><span class="row-actions">{% if x.taken %}{{ status('done', 'Following') }}{% else %}<form class="inline" method="post" action="/get/follow"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="source" value="{{ x.source }}"><input type="hidden" name="ref" value="{{ x.id }}"><input type="hidden" name="name" value="{{ x.name }}"><input type="hidden" name="original" value="{{ x.original }}"><button class="btn" data-variant="outline" data-size="xs" aria-label="Follow {{ x.name }}">Follow</button></form>{% endif %}</span></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+
+  {% if follows %}
+  <div class="table-container" data-density="compact"><table class="table stack-sm">
+    <thead><tr><th class="table-head">Name</th><th class="table-head hide-sm">New releases</th><th class="table-head hide-sm">Checked</th><th class="table-head"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>{% for f in follows %}
+    <tr class="table-row">
+      <td class="table-cell col-main">
+        {% if f.kind == 'event' %}<span class="strong"{{ f.name|lang }}>{{ f.name }}</span>{% else %}<a class="strong" href="/get/artist/{{ f.source }}/{{ f.ref }}?name={{ f.name|q }}"{{ f.name|lang }}>{{ f.name }}</a>{% endif %}{% if f.original %}<span class="original"{{ f.original|lang }}>{{ f.original }}</span>{% endif %}
+        <p class="hint">{{ kinds[f.kind] }} on {{ names[f.source] }}</p>
+        {% if f.error %}<p class="hint">{{ status('attention', "Couldn't check: " ~ f.error) }}</p>{% endif %}
+      </td>
+      <td class="table-cell hide-sm"><span>{{ 'Fetched for you' if f.mode == 'get' and get_enabled else 'Only listed' }}</span><p class="hint">{{ 'Albums, EPs and singles' if 'single' in f.kinds else 'Albums and EPs' }}{% if f.mine %}, by artists in your library{% endif %}</p></td>
+      <td class="table-cell hide-sm hint">{{ f.checked_at|ts if f.checked_at else 'Not yet' }}</td>
+      <td class="table-cell col-actions"><span class="row-actions">{% call row_menu('f-' ~ f.id, 'More for ' ~ f.name) %}
+        <form method="post" action="/get/following/check"><input type="hidden" name="id" value="{{ f.id }}"><button class="menu-item">Check now<span class="hint">Look for new releases</span></button></form>
+        {% if f.mode == 'get' %}{{ set(f, 'mode', 'list', 'Only list new releases', 'You decide on each one here') }}{% else %}{{ set(f, 'mode', 'get', 'Get new releases', 'Searched, downloaded and imported for you') }}{% endif %}
+        {% if 'single' in f.kinds %}{{ set(f, 'kinds', 'albums', 'Leave singles out', 'Only albums and EPs') }}{% else %}{{ set(f, 'kinds', 'singles', 'Include singles', 'As well as albums and EPs') }}{% endif %}
+        {% if f.kind != 'artist' %}{% if f.mine %}{{ set(f, 'mine', '0', 'Include every artist', 'Not only those in your library') }}{% else %}{{ set(f, 'mine', '1', 'Only artists in your library', 'Leave the others out') }}{% endif %}{% endif %}
+        <a class="menu-item" href="{{ f.url }}" target="_blank" rel="noopener noreferrer">Open in {{ names[f.source] }}<span class="hint">Their page there</span></a>
+        <form method="post" action="/get/follow/{{ f.id }}/stop"><button class="menu-item">Unfollow<span class="hint">What was asked for goes on</span></button></form>
+      {% endcall %}</span></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% elif not q %}
+  {% call empty() %}You follow nobody yet. Look a name up above, or press Follow on an artist's page.{% endcall %}
+  {% endif %}
+</section>
+
+{% if upcoming %}
+<section aria-labelledby="h-upcoming">
+  <div class="section-head"><h2 id="h-upcoming">Not out yet <span class="count">{{ upcoming|length }}</span></h2></div>
+  {{ release_table(upcoming, 'Out on', 'upcoming') }}
+</section>
+{% endif %}
+{% if lately %}
+<section aria-labelledby="h-lately">
+  <div class="section-head"><h2 id="h-lately">Asked for lately</h2></div>
+  {{ release_table(lately, act='state') }}
+</section>
+{% endif %}
+</div>
+{% endblock %}

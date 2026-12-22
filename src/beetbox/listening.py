@@ -67,11 +67,11 @@ class Jellyfin:
             for u in users:
                 if u.get("Name", "").casefold() == name.casefold():
                     return u
-            raise JellyfinError(f"no Jellyfin user named {name!r} (JELLYFIN_USER)")
+            raise JellyfinError(f"no Jellyfin user named {name!r} (see Settings)")
         admins = [u for u in users if (u.get("Policy") or {}).get("IsAdministrator")]
         if len(users) == 1 or admins:
             return users[0] if len(users) == 1 else admins[0]
-        raise JellyfinError("several Jellyfin users: set JELLYFIN_USER to pick one")
+        raise JellyfinError("several Jellyfin users: pick yours in Settings")
 
     def tracks(self, user_id: str):
         start = 0

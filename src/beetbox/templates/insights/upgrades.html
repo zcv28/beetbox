@@ -10,11 +10,19 @@
 <p class="lead">Albums worth replacing with a better copy.</p>
 <details class="about">
   <summary>What counts</summary>
-  <p class="hint">Lossy means MP3, AAC, Vorbis, Opus or WMA; low bitrate is under 192 kbps (96 kbps for Opus); incomplete means fewer tracks than the track or disc totals say. Missing and small covers (under {{ min_px }}px) are under <a href="/library/covers?filter=low">Library › Covers</a>.</p>
+  <p class="hint">Lossy means MP3, AAC, Vorbis, Opus or WMA; low bitrate is under 192 kbps (96 kbps for Opus); incomplete means fewer tracks than the track or disc totals say. Damaged, gone and maybe lossy inside come from checking the files: the last is a guess from a sharp cut in the treble, which some albums have from their mastering. Missing and small covers (under {{ min_px }}px) are under <a href="/library/covers?filter=low">Library › Covers</a>.</p>
 </details>
+<div class="bar tight">
+{% if not health_days %}{% if not health_locked %}<form class="inline" method="post" action="/insights/upgrades/check"><button class="btn" data-variant="outline" data-size="sm">Check the files for damage</button></form>{% endif %}
+<span class="hint">Files aren't checked for damage. It reads each one through, slowly and in the background.</span>
+{% elif health_error %}<span class="status" data-status="warning">The files can't be checked: {{ health_error }}</span>
+{% elif health.done < health.total %}<span class="hint">Checking the files for damage: {{ '{:,}'.format(health.done) }} of {{ '{:,}'.format(health.total) }}. More albums may show up here.</span>
+{% else %}<span class="hint">Every file was checked for damage in the last {{ health_days }} days.</span>{% endif %}
+{% if get_enabled %}<span class="spacer"></span><span class="hint">{% if auto_upgrade %}Gets {{ auto_upgrade }} a day by itself{% else %}Only gets the ones you pick{% endif %} (<a href="/settings">Settings</a>)</span>{% endif %}
+</div>
 <nav class="toggles" aria-label="Upgrade reasons">
   <a class="toggle" data-variant="outline" href="/insights/upgrades" {% if not reason %}aria-current="page"{% endif %}>All</a>
-  {% for k, label in reasons.items() %}<a class="toggle" data-variant="outline" href="/insights/upgrades?reason={{ k }}" {% if reason == k %}aria-current="page"{% endif %}>{{ label }} · {{ counts[k] }}</a>{% endfor %}
+  {% for k, label in reasons.items() %}<a class="toggle" data-variant="outline" href="/insights/upgrades?reason={{ k }}" {% if counts[k] == 0 and k in ('damaged', 'gone', 'fake') and reason != k %}hidden{% endif %} {% if reason == k %}aria-current="page"{% endif %}>{{ label }} · {{ counts[k] }}</a>{% endfor %}
 </nav>
 {% if rows %}
 {# Rows that can be asked for: no request for a better copy under way. #}
