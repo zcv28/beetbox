@@ -101,6 +101,14 @@ class Settings:
     get_auto_import: int = 90
     # Minutes a download may go without progress before another uploader is tried (0: never).
     stall_minutes: int = 15
+    # Search again now and then for what nobody shares at the moment.
+    keep_looking: bool = True
+    # Hours between checks for new releases by who you follow (0: only when asked).
+    follow_hours: int = 24
+    # Better copies asked for by itself, a day (0: none).
+    auto_upgrade: int = 0
+    # Days after which each file of the library is checked again (0: never checked).
+    health_days: int = 0
     romanize: bool = False
     jellyfin_url: str = ""
     jellyfin_api_key: str = ""
@@ -119,6 +127,14 @@ class Settings:
     trusted_groups_header: str = "X-authentik-groups"
     # Where Log out goes for people signed in by the proxy (its own sign-out).
     logout_url: str = ""
+    # Notifications (notify.py). The addresses are secrets; what is told is on the page.
+    ntfy_url: str = ""
+    ntfy_token: str = ""
+    discord_webhook: str = ""
+    public_url: str = ""
+    notify_needs: bool = True
+    notify_arrivals: bool = True
+    digest_hour: str = "20"  # or "off"
 
     @property
     def slskd_enabled(self) -> bool:
@@ -167,6 +183,10 @@ class Settings:
             auto_import=min(100, max(0, _int("BEETBOX_AUTO_IMPORT", 0))),
             get_auto_import=min(100, max(0, _int("BEETBOX_GET_AUTO_IMPORT", 90))),
             stall_minutes=max(0, _int("BEETBOX_STALL_MINUTES", 15)),
+            keep_looking=_bool("BEETBOX_KEEP_LOOKING", True),
+            follow_hours=_int("BEETBOX_FOLLOW_HOURS", 24),
+            auto_upgrade=_int("BEETBOX_AUTO_UPGRADE", 0),
+            health_days=_int("BEETBOX_HEALTH_DAYS", 0),
             romanize=_bool("BEETBOX_ROMANIZE", False),
             jellyfin_url=_str("JELLYFIN_URL").rstrip("/"),
             jellyfin_api_key=_str("JELLYFIN_API_KEY"),
@@ -180,6 +200,13 @@ class Settings:
             trusted_user_header=_str("BEETBOX_TRUSTED_USER_HEADER", "X-authentik-username"),
             trusted_groups_header=_str("BEETBOX_TRUSTED_GROUPS_HEADER", "X-authentik-groups"),
             logout_url=_str("BEETBOX_LOGOUT_URL"),
+            ntfy_url=_str("BEETBOX_NTFY_URL"),
+            ntfy_token=_str("BEETBOX_NTFY_TOKEN"),
+            discord_webhook=_str("BEETBOX_DISCORD_WEBHOOK"),
+            public_url=_str("BEETBOX_PUBLIC_URL").rstrip("/"),
+            notify_needs=_bool("BEETBOX_NOTIFY_NEEDS", True),
+            notify_arrivals=_bool("BEETBOX_NOTIFY_ARRIVALS", True),
+            digest_hour=_str("BEETBOX_DIGEST_HOUR") or "20",
         )
         s.validate()
         return s

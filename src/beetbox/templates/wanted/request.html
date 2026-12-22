@@ -17,19 +17,19 @@
 <div id="request-live" hx-get="/wanted/{{ w.id }}" hx-select="#request-live" hx-swap="outerHTML" hx-disinherit="hx-select hx-swap" hx-trigger="refresh, every 30s [!document.hidden]" data-refresh="wanted downloads">
 {% set stage, stopped = wanted_stage(w) %}{{ release_path(stage, stopped) }}
 {% set find_url = '/get/find?q=' ~ (w.artist ~ ' ' ~ w.album)|q ~ '&artist=' ~ w.artist|q ~ '&album=' ~ w.album|q ~ '&w=' ~ w.id %}
-{% set asks = w.status in ('choosing', 'failed', 'cancelled') %}
+{% set asks = w.status in ('choosing', 'looking', 'failed', 'cancelled') %}
 {% if asks %}
 {# Stopped: what happened, once, and the ways on. #}
 <div class="ask" data-boxed data-tone="{{ {'choosing': 'warning', 'failed': 'destructive'}.get(w.status, '') }}">
   <p class="ask-title">{% if w.status == 'cancelled' %}You stopped getting it{% else %}{{ wanted_reason(w) }}{% endif %}</p>
   {# The title says what happened; this says only how each way on works. #}
-  <p class="hint">{% if w.status == 'choosing' and w.offers %}Pick a copy below, or search again: it{% else %}Search again{% endif %} starts over and skips copies that already failed. A copy you download under Find by hand comes back to this request; Import by hand takes the files from the inbox.</p>
+  <p class="hint">{% if w.status == 'choosing' and w.offers %}Pick a copy below, or search again: it{% else %}Search again{% endif %} starts over and skips copies that already failed. A copy you download under Find by hand comes back to this request; Import by hand takes the files from the inbox.{% if looks_again(w) %} Meanwhile it searches again by itself {{ looks_again(w) }}{% if w.status == 'choosing' %}, and takes a copy that is clearly right{% endif %}.{% endif %}</p>
   <div class="bar tight">
     <form class="inline" method="post" action="/wanted/{{ w.id }}/retry"><button class="btn" data-variant="{{ 'outline' if w.offers and w.status == 'choosing' else 'default' }}" data-size="sm">Search again</button></form>
     {% if sources_enabled %}<a class="btn" data-variant="outline" data-size="sm" href="{{ find_url }}">Find by hand</a>{% endif %}
     <a class="btn" data-variant="ghost" data-size="sm" href="/inbox">Import by hand</a>
     <span class="spacer"></span>
-    {% if w.status == 'choosing' %}<form class="inline" method="post" action="/wanted/{{ w.id }}/cancel" data-confirm="Stop getting {{ w.album }}?" data-confirm-button="Stop getting it"><button class="btn" data-variant="outline" data-tone="destructive" data-size="sm">Cancel</button></form>{% else %}<form class="inline" method="post" action="/wanted/{{ w.id }}/remove"><button class="btn" data-variant="outline" data-tone="destructive" data-size="sm">Remove from the list</button></form>{% endif %}
+    {% if w.status in ('choosing', 'looking') %}<form class="inline" method="post" action="/wanted/{{ w.id }}/cancel" data-confirm="Stop getting {{ w.album }}?" data-confirm-button="Stop getting it"><button class="btn" data-variant="outline" data-tone="destructive" data-size="sm">Cancel</button></form>{% else %}<form class="inline" method="post" action="/wanted/{{ w.id }}/remove"><button class="btn" data-variant="outline" data-tone="destructive" data-size="sm">Remove from the list</button></form>{% endif %}
   </div>
 </div>
 {% else %}
@@ -49,7 +49,7 @@
 </div>
 {% endif %}
 
-{% if w.offers and w.status in ('choosing', 'failed', 'cancelled') %}
+{% if w.offers and w.status in ('choosing', 'looking', 'failed', 'cancelled') %}
 <h2 id="copies">Copies found</h2>
 <p class="hint">Ranked best first. The copy you pick is imported against this album like any other folder.</p>
 <div class="table-container" data-density="compact"><table class="table stack-sm">

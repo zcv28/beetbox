@@ -5,10 +5,12 @@ from __future__ import annotations
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 
-from .. import beets_ctx, listening, lyrics, upgrades
+from .. import beets_ctx, duplicates, listening, lyrics, upgrades
+from ..knobs import KNOBS, Knobs
 from ..web import flash, is_fragment, redirect, render, toast, user
 
 router = APIRouter(prefix="/insights")
+HEALTH_DAYS = 180
 
 
 def _done(request: Request, back: str, fallback: str, done=None):
@@ -41,8 +43,21 @@ def upgrades_page(request: Request, reason: str = ""):
         min_px=request.app.state.settings.min_cover_px,
         wanted={w["album_id"]: w for w in request.app.state.state.wanted_list() if w["album_id"]},
         get_enabled=getattr(request.app.state, "acquirer", None) is not None,
+        health_days=request.app.state.settings.health_days,
+        health_error=request.app.state.health.error,
+        health=request.app.state.health.progress(),
+        health_locked=Knobs.locked(KNOBS["health_days"]),
+        auto_upgrade=request.app.state.settings.auto_upgrade,
         **data,
     )
+
+
+@router.post("/upgrades/check")
+def health_start(request: Request):
+    """Turn the check of the library's files on."""
+    if request.app.state.knobs.set("health_days", HEALTH_DAYS):
+        flash(request, "Checking the files in the background. What it finds shows up here.", "ok")
+    return redirect("/insights/upgrades")
 
 
 @router.post("/upgrades/dismiss")
@@ -162,3 +177,34 @@ def lyrics_run(
         title = f"Synced lyrics for {query.strip()}"
     job = request.app.state.jobs.submit("lyrics", title, params, user(request))
     return redirect(f"/jobs/{job}")
+
+
+# ------------------------------------------------------------- duplicates
+
+
+@router.get("/duplicates")
+def duplicates_page(request: Request):
+    return render(
+        request,
+        "insights/duplicates.html",
+        nav="insights",
+        kinds=duplicates.KINDS,
+        reasons=upgrades.REASONS,
+        **duplicates.find(beets_ctx.lib(), request.app.state.state),
+    )
+
+
+@router.post("/duplicates/dismiss")
+def duplicates_dismiss(request: Request, key: str = Form(...), label: str = Form("")):
+    request.app.state.state.dismiss(duplicates.DISMISS_KIND, key, label)
+    undo = {"url": "/insights/duplicates/restore", "vals": {"key": key}}
+    done = toast("Both are kept", label, undo=undo)
+    return _done(request, "", "/insights/duplicates", done)
+
+
+@router.post("/duplicates/restore")
+def duplicates_restore(request: Request, key: str = Form("")):
+    state = request.app.state.state
+    for k in [key] if key else state.dismissed(duplicates.DISMISS_KIND):
+        state.undismiss(duplicates.DISMISS_KIND, k)
+    return redirect("/insights/duplicates")

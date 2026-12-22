@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, Response
 from .. import artists as artists_svc
 from .. import beets_ctx, discography, romanize, upgrades
 from .. import library as libsvc
+from ..follow import button
 from ..web import HERE, flash, is_fragment, partial, redirect, render, user
 
 router = APIRouter(prefix="/library")
@@ -141,17 +142,21 @@ def artist_page(request: Request, name: str = ""):
             "SELECT COUNT(*), COALESCE(SUM(length), 0) FROM items WHERE albumartist=?", (name,)
         )[0]
     gaps = discography.artist_gaps(lib, state, name)
+    original = _albumartist_originals().get(name, "")
     wanted = state.wanted_list()
     return render(
         request,
         "library/artist.html",
         nav="library",
         artist=name,
-        original=_albumartist_originals().get(name, ""),
+        original=original,
         albums=rows,
         tracks=tracks,
         hours=seconds / 3600,
         gaps=gaps,
+        follow=button(request, "artist", gaps[0]["source"], gaps[0]["artist_id"], name, original)
+        if gaps
+        else None,
         has_picture=request.app.state.artwork.artist_info(name)["image"] is not None,
         missing=[(r, rel) for r in gaps for rel in r["missing"]],
         upcoming=[(r, rel) for r in gaps for rel in r["upcoming"]],
@@ -321,7 +326,11 @@ def album_romanize_by_hand(request: Request, album_id: int):
 async def album_romanize_typed(request: Request, album_id: int):
     a = _album_or_404(album_id)
     form = await request.form()
-    names = romanize.typed_names(form, a, list(a.items()))
+    items = list(a.items())
+    names = romanize.typed_names(form, a, items)
+    if form.get("remember"):
+        fixed = romanize.corrected(romanize.by_hand(a, items, beets_ctx.lib()), form)
+        romanize.remember_readings(request.app.state.state, fixed)
     job = _queue_romanize(
         request,
         [album_id],
@@ -359,7 +368,162 @@ def romanize_page(request: Request):
         nav="library",
         status=romanize.library_status(),
         enabled=request.app.state.settings.romanize,
+        readings=sorted((request.app.state.state.meta(romanize.READINGS_KEY) or {}).items()),
+        preview=request.app.state.state.meta(romanize.PREVIEW_KEY),
     )
+
+
+@router.post("/romanize/readings")
+def reading_add(request: Request, written: str = Form(...), read: str = Form(...)):
+    """Keep how a name or a word is read."""
+    if romanize.remember_readings(request.app.state.state, {written: read}):
+        flash(request, f"{written.strip()} is read “{read.strip()}” from now on.", "ok")
+    else:
+        flash(request, "That name has nothing in Japanese to read.", "warn")
+    return redirect("/library/romanize#h-readings")
+
+
+@router.post("/romanize/readings/remove")
+def reading_remove(request: Request, written: str = Form(...)):
+    romanize.forget_reading(request.app.state.state, written)
+    flash(request, f"{written} is read from the dictionary again.", "ok")
+    return redirect("/library/romanize#h-readings")
+
+
+PREVIEW_PAGE = 100
+
+
+def _preview(request: Request) -> tuple[dict, list[dict], dict]:
+    """(the plan, its rows with your choices on them, the choices)."""
+    state = request.app.state.state
+    plan = state.meta(romanize.PREVIEW_KEY)
+    if not plan:
+        return {}, [], {}
+    choices = state.meta(romanize.CHOICES_KEY) or {}
+    skip, edits = set(choices.get("skip") or []), choices.get("edits") or {}
+    rows = romanize.preview_rows(plan)
+    for r in rows:
+        r["on"], r["value"] = r["key"] not in skip, edits.get(r["key"], r["new"])
+    return plan, rows, choices
+
+
+def _romanize_job(request: Request, kind: str) -> dict | None:
+    jobs = request.app.state.state.jobs(1, kind=kind)
+    return jobs[0] if jobs else None
+
+
+@router.get("/romanize/preview")
+def romanize_preview(request: Request, how: str = "", page: int = 1):
+    plan, rows, _ = _preview(request)
+    hows = list(dict.fromkeys(r["how"] for r in rows))
+    shown = [r for r in rows if not how or r["how"] == how]
+    pages = max(1, -(-len(shown) // PREVIEW_PAGE))
+    page = min(max(1, page), pages)
+    job, applying = _romanize_job(request, "romanize-preview"), None
+    busy = ("queued", "running")
+    for j in request.app.state.state.jobs(5, kind="romanize"):
+        full = request.app.state.state.job(j["id"]) if j["status"] in busy else None
+        if full and full["params"].get("planned"):
+            applying = full
+    return render(
+        request,
+        "library/romanize_preview.html",
+        nav="library",
+        plan=plan,
+        rows=shown[(page - 1) * PREVIEW_PAGE : page * PREVIEW_PAGE],
+        total=len(rows),
+        chosen=sum(r["on"] for r in rows),
+        hows=[(h, sum(r["how"] == h for r in rows)) for h in hows],
+        how=how,
+        page=page,
+        pages=pages,
+        job=job,
+        busy=bool(job and job["status"] in busy),
+        applying=applying,
+    )
+
+
+@router.get("/romanize/preview/busy")
+def romanize_preview_busy(request: Request):
+    job = _romanize_job(request, "romanize-preview")
+    if job and job["status"] in ("queued", "running"):
+        return Response(status_code=204)
+    return Response(headers={"HX-Refresh": "true"})
+
+
+@router.post("/romanize/preview/choose")
+def romanize_choose(
+    request: Request,
+    plan: int = Form(...),
+    key: str = Form(...),
+    on: str = Form(""),
+    new: str = Form(""),
+):
+    """One row ticked, unticked or corrected; kept at once, so pages can be turned."""
+    state = request.app.state.state
+    if (state.meta(romanize.PREVIEW_KEY) or {}).get("id") != plan:
+        return Response(headers={"HX-Refresh": "true"})
+    new = new.strip()
+
+    def change(m: dict) -> None:
+        skip, edits = set(m.get("skip") or []), dict(m.get("edits") or {})
+        (skip.discard if on and new else skip.add)(key)
+        if new and new != key.split("\t")[-1]:
+            edits[key] = new
+        else:
+            edits.pop(key, None)
+        m.update(skip=sorted(skip), edits=edits)
+
+    state.edit_meta(romanize.CHOICES_KEY, change)
+    _, rows, _ = _preview(request)
+    return partial(
+        request,
+        "library/_preview_count.html",
+        chosen=sum(r["on"] for r in rows),
+        total=len(rows),
+    )
+
+
+@router.post("/romanize/preview/apply")
+def romanize_apply(
+    request: Request,
+    plan: int = Form(...),
+    write: str = Form(""),
+    move: str = Form(""),
+    remember: str = Form(""),
+):
+    stored, rows, choices = _preview(request)
+    if stored.get("id") != plan:
+        flash(request, "The preview was made again since. Look through it once more.", "warn")
+        return redirect("/library/romanize/preview")
+    if remember:
+        romanize.remember_readings(
+            request.app.state.state,
+            {
+                r["was"]: r["value"]
+                for r in rows
+                if r["on"] and r["how"] == romanize.DICTIONARY and r["value"] != r["new"]
+            },
+        )
+    n = sum(r["on"] for r in rows)
+    job = _queue_romanize(
+        request,
+        None,
+        f"Romanize {n} name{'s' if n != 1 else ''}",
+        planned=plan,
+        skip=choices.get("skip") or [],
+        edits=choices.get("edits") or {},
+        write=bool(write),
+        move=bool(move),
+    )
+    return redirect(f"/jobs/{job}")
+
+
+@router.post("/romanize/preview/discard")
+def romanize_discard(request: Request):
+    request.app.state.state.set_meta(romanize.PREVIEW_KEY, None)
+    flash(request, "Preview discarded. Nothing was changed.", "ok")
+    return redirect("/library/romanize")
 
 
 @router.post("/romanize")
@@ -369,7 +533,13 @@ def romanize_run(
     move: str = Form(""),
     only_new: str = Form(""),
     dictionary: str = Form(""),
+    preview: str = Form(""),
 ):
+    if preview:
+        params = {"preview": True, "only_new": bool(only_new), "dictionary": bool(dictionary)}
+        jobs = request.app.state.jobs
+        jobs.submit("romanize-preview", "Preview romanized names", params, user(request))
+        return redirect("/library/romanize/preview")
     job = _queue_romanize(
         request,
         None,
@@ -439,7 +609,7 @@ async def album_edit(request: Request, album_id: int):
 
 
 @router.post("/album/{album_id}/remove")
-def album_remove(request: Request, album_id: int, delete: str = Form("")):
+def album_remove(request: Request, album_id: int, delete: str = Form(""), back: str = Form("")):
     a = _album_or_404(album_id)
     job = request.app.state.jobs.submit(
         "album-remove",
@@ -448,7 +618,7 @@ def album_remove(request: Request, album_id: int, delete: str = Form("")):
         user(request),
     )
     flash(request, f"Removal queued (job #{job}).")
-    return redirect("/library")
+    return redirect("/insights/duplicates" if back == "/insights/duplicates" else "/library")
 
 
 @router.get("/item/{item_id}")

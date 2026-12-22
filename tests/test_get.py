@@ -285,14 +285,14 @@ def test_no_clear_copy_means_choosing(app, engine):
     assert state.wanted(wid)["status"] == "downloading"
 
 
-def test_nothing_found_fails(app, engine):
+def test_nothing_found_keeps_looking(app, engine):
     acq, src = engine
     wid = want(app.state.state)
     for _ in range(8):
         acq.tick()
     w = app.state.state.wanted(wid)
     assert (
-        w["status"] == "failed" and w["status_text"] == "Nothing found after 3 rounds of searches"
+        w["status"] == "looking" and w["status_text"] == "Nothing found after 3 rounds of searches"
     )
     # Each round waits longer for answers.
     assert len(src.searched) == 3

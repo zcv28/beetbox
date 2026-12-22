@@ -13,6 +13,7 @@
     <p class="subtitle">{% if info.detail %}{{ info.detail }} · {% endif %}from {{ source_name }}</p>
     <div class="bar">
       {% if in_library %}<a class="btn" data-variant="outline" data-size="sm" href="/library/artist?name={{ in_library|q }}">Their albums in your library</a>{% endif %}
+      {% include "get/_follow.html" %}
       <a class="btn" data-variant="ghost" data-size="sm" href="{{ url }}" target="_blank" rel="noopener noreferrer">Open in {{ source_name }}{{ icon('external') }}</a>
     </div>
   </div>

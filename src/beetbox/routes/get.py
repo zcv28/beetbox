@@ -142,7 +142,7 @@ def discover_busy(request: Request):
 @router.post("/discover/sync")
 def discover_sync(request: Request):
     if not request.app.state.settings.listenbrainz_user:
-        flash(request, "Set LISTENBRAINZ_USER to your ListenBrainz name first.", "warn")
+        flash(request, "Enter your ListenBrainz name in Settings first.", "warn")
         return redirect("/get/discover")
     request.app.state.jobs.submit(
         discover.SYNC_KIND, "Read ListenBrainz recommendations", {}, user(request)

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import alert, back, empty %}
+{% block title %}Preview romanized names{% endblock %}
+{% block header %}{% endblock %}
+{% block content %}
+{{ back('/library/romanize', 'Romanized names') }}
+<header class="page-header">
+  <h1>Preview</h1>
+  <p class="page-description">{% if plan %}Made {{ plan.at|ts }}. Nothing is changed until you apply it{% else %}What romanizing would change{% endif %}</p>
+</header>
+{% if busy %}
+<div class="alert" data-status="info" role="status" hx-get="/library/romanize/preview/busy" hx-trigger="refresh, every 10s [!document.hidden]" hx-swap="none" data-refresh="jobs">
+  <svg class="alert-icon spinner" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+  <div class="alert-content"><p class="alert-title">Looking the names up</p><p class="alert-description">One or two lookups per album, so a large library takes a while. The page updates by itself. <a href="/jobs/{{ job.id }}">Open the job</a></p></div>
+</div>
+{% elif applying %}
+{% call alert('info', 'Being applied') %}<a href="/jobs/{{ applying.id }}">Follow it in its job</a>{% endcall %}
+{% elif job and job.status == 'failed' %}
+{% call alert('warn', "The preview didn't finish") %}{{ job.error or '' }}. <a href="/jobs/{{ job.id }}">Open the job</a>{% endcall %}
+{% endif %}
+{% if plan and not busy and not applying %}
+{% if plan.failed %}{% call alert('warn', 'Some albums are left out') %}{{ plan.failed|plural('lookup') }} didn't get an answer. Make the preview again later to include them.{% endcall %}{% endif %}
+{% if total %}
+<p class="lead">Untick a name to leave it as it is, or type a better one. Dictionary readings come first: they are the likeliest to be wrong.</p>
+{% if hows|length > 1 %}
+<nav class="toolbar" aria-label="Where names come from">
+  <a class="toggle" data-variant="outline" data-size="sm" href="/library/romanize/preview" {% if not how %}aria-current="page"{% endif %}>All · {{ total }}</a>
+  {% for h, n in hows %}<a class="toggle" data-variant="outline" data-size="sm" href="?how={{ h|q }}" {% if h == how %}aria-current="page"{% endif %}>{{ h or 'Other' }} · {{ n }}</a>{% endfor %}
+</nav>
+{% endif %}
+<div class="table-container" data-density="compact"><table class="table stack-sm romanize-table">
+  <thead><tr><th class="table-head">Now</th><th class="table-head">Becomes</th><th class="table-head hide-sm">From</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr class="table-row">
+    <td class="table-cell">
+      <label class="checkbox-item"><input class="checkbox" type="checkbox" form="row-{{ loop.index }}" name="on" value="1" {% if r.on %}checked{% endif %} hx-post="/library/romanize/preview/choose" hx-trigger="change" hx-include="#row-{{ loop.index }}" hx-target="#preview-count" hx-swap="innerHTML"><span{{ r.was|lang }}>{{ r.was }}</span></label>
+      <p class="hint setting-note">{{ 'Artist' if r.artist else 'Album or track' }}, {% if r.albums|length == 1 %}<span{{ (r.albums.values()|first)|lang }}>{{ r.albums.values()|first }}</span>{% else %}on {{ r.albums|length }} albums{% endif %}</p>
+    </td>
+    <td class="table-cell col-main"><form id="row-{{ loop.index }}" method="post" action="/library/romanize/preview/choose" hx-post="/library/romanize/preview/choose" hx-trigger="change, submit" hx-target="#preview-count" hx-swap="innerHTML">
+      <input type="hidden" name="plan" value="{{ plan.id }}"><input type="hidden" name="key" value="{{ r.key }}">
+      <input class="input" type="text" name="new" value="{{ r.value }}" aria-label="Becomes, for {{ r.was }}" autocomplete="off" spellcheck="false"></form></td>
+    <td class="table-cell hide-sm hint nowrap">{{ r.how }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% if pages > 1 %}<nav class="bar right" aria-label="Pages">
+  {% if page > 1 %}<a class="btn" data-variant="outline" data-size="sm" href="?how={{ how|q }}&amp;page={{ page - 1 }}">Previous</a>{% endif %}
+  <span class="hint">Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a class="btn" data-variant="outline" data-size="sm" href="?how={{ how|q }}&amp;page={{ page + 1 }}">Next</a>{% endif %}
+</nav>{% endif %}
+<form class="sticky-bar" method="post" action="/library/romanize/preview/apply">
+  <input type="hidden" name="plan" value="{{ plan.id }}">
+  <span id="preview-count" role="status">{% include "library/_preview_count.html" %}</span>
+  <span class="spacer"></span>
+  <label class="checkbox-item"><input class="checkbox" type="checkbox" name="write" value="1" checked>Write tags</label>
+  <label class="checkbox-item" title="Folder names follow your path format, so they change to the romanized names. Jellyfin sees moved files as new (play counts and favourites do not follow)."><input class="checkbox" type="checkbox" name="move" value="1" checked>Rename files</label>
+  <label class="checkbox-item" title="A reading you correct is used from now on, for this name and inside others"><input class="checkbox" type="checkbox" name="remember" value="1" checked>Remember corrections</label>
+  <span class="nowrap"><button class="btn" data-variant="outline" data-size="sm" formaction="/library/romanize/preview/discard">Discard</button>
+  <button class="btn" data-size="sm">Apply</button></span>
+</form>
+{% else %}
+{% call empty() %}Nothing would change: every name is in Latin script, or nobody has romanized it.{% endcall %}
+{% endif %}
+{% elif not busy and not applying %}
+{% call empty() %}No preview yet. Make one under <a href="/library/romanize">Romanized names</a>.{% endcall %}
+{% endif %}
+{% endblock %}

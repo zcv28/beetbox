@@ -94,7 +94,7 @@ def test_each_round_of_searches_waits_longer(app, engine, src):
     for _ in range(8):
         acq.tick()
     w = app.state.state.wanted(wid)
-    assert w["status"] == "failed"
+    assert w["status"] == "looking"
     assert src.waits == [30, 60, 90]
     texts = [h["text"] for h in w["history"]]
     assert texts[0].startswith("Searched for “Test Artist Test Album”: 1 answer, 0 folders")

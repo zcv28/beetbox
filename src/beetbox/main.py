@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
@@ -15,14 +16,17 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import (
     __version__,
+    backup,
     beets_ctx,
     discography,
     discover,
     history,
     listening,
     lyrics,
+    restart,
     romanize,
     sources,
+    upgrades,
 )
 from . import artists as artists_svc
 from .acquire import Acquirer
@@ -32,10 +36,15 @@ from .auth import NOT_IN_GROUP, PEER, RateLimiter, TrustedProxies, proxy_user
 from .backup import Backups, library_path
 from .catalog import Catalog
 from .console import Console
+from .follow import Following
+from .health import Health
 from .inbox import Inbox
 from .jobs import JobQueue
+from .knobs import Knobs
 from .library import register_jobs
+from .notify import EVERY, Notifier, needs
 from .release_covers import ReleaseCovers
+from .schedule import Scheduler
 from .settings import Settings, adopt_legacy_env
 from .state import State
 from .web import HERE
@@ -99,17 +108,22 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
 
 def create_app(settings: Settings | None = None, background: bool = True) -> FastAPI:
+    # It logs every address it asks, and some hold a key (a webhook's, fanart.tv's).
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = settings or Settings.from_env()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     lib = beets_ctx.init(settings.beetsdir)
 
     state = State(settings.state_db)
+    # The Settings page's choices, before anything reads the settings.
+    knobs = Knobs(settings, state)
     backups = Backups(
         settings.data_dir / "backups",
         {"library.db": library_path(lib), "state.db": settings.state_db},
         settings.backup_hours,
         settings.backup_keep,
     )
+    knobs.on_change.append(lambda: backups.configure(settings.backup_hours, settings.backup_keep))
     jobs = JobQueue(state)
     inbox = Inbox(settings, state, jobs)
     console = Console(jobs, str(settings.beetsdir))
@@ -118,6 +132,7 @@ def create_app(settings: Settings | None = None, background: bool = True) -> Fas
     artists_svc.register_jobs(jobs, settings.artist_image_names)
     history.register_jobs(jobs, settings.artist_image_names)
     romanize.register_jobs(jobs, settings)
+    romanize.use_readings(state)
     discography.register_jobs(jobs)
     listening.register_jobs(jobs, settings)
     discover.register_jobs(jobs, settings)
@@ -126,6 +141,31 @@ def create_app(settings: Settings | None = None, background: bool = True) -> Fas
     source = sources.build(settings)
     source_watch = sources.Watcher(source) if source else None
     acquirer = Acquirer.build(state, inbox, settings, source, source_watch) if source else None
+    if acquirer:
+
+        def retune() -> None:
+            acquirer.stall_after = settings.stall_minutes * 60
+            acquirer.keep_looking = settings.keep_looking
+
+        knobs.on_change.append(retune)
+    following = Following(state, jobs)
+    if acquirer:
+        following.can_get = lambda: True
+        following.on_asked = acquirer.wake
+    scheduler = Scheduler(state)
+    scheduler.add("follow", lambda: settings.follow_hours * 3600, following.check)
+    health = Health(settings, state)
+    health.busy = lambda: bool(jobs.running())
+    knobs.on_change.append(health.wake)
+
+    def upgrade_some() -> None:
+        if upgrades.run_automatic(beets_ctx.lib(), state, settings.auto_upgrade) and acquirer:
+            acquirer.wake()
+
+    if acquirer:
+        scheduler.add("upgrades", lambda: 86400 if settings.auto_upgrade else 0, upgrade_some)
+    notifier = Notifier(settings, state)
+    scheduler.add("notify", lambda: EVERY, notifier.tick)
     release_covers = ReleaseCovers(settings.data_dir / "release-covers")
     if source:
         # The inbox waits for a folder's download to finish before it looks it up.
@@ -154,8 +194,12 @@ def create_app(settings: Settings | None = None, background: bool = True) -> Fas
                 source_watch.start()
             if acquirer:
                 acquirer.start()
+            scheduler.start()
+            health.start()
         yield
         if background:
+            scheduler.stop()
+            health.stop()
             if acquirer:
                 acquirer.stop()
             if source_watch:
@@ -174,6 +218,8 @@ def create_app(settings: Settings | None = None, background: bool = True) -> Fas
     )
     app.state.settings = settings
     app.state.state = state
+    app.state.knobs = knobs
+    app.state.backups = backups
     app.state.jobs = jobs
     app.state.inbox = inbox
     app.state.console = console
@@ -181,6 +227,11 @@ def create_app(settings: Settings | None = None, background: bool = True) -> Fas
     app.state.source = source
     app.state.source_watch = source_watch
     app.state.acquirer = acquirer
+    app.state.following = following
+    app.state.health = health
+    app.state.notifier = notifier
+    notifier.collect = lambda: needs(app)
+    app.state.scheduler = scheduler
     app.state.limiter = RateLimiter()
     app.state.trusted_proxies = TrustedProxies(settings.trusted_proxies)
     app.state.release_covers = release_covers
@@ -205,12 +256,14 @@ def create_app(settings: Settings | None = None, background: bool = True) -> Fas
     from .routes import console as r_console
     from .routes import events as r_events
     from .routes import find as r_find
+    from .routes import follow as r_follow
     from .routes import get as r_get
     from .routes import home as r_home
     from .routes import inbox as r_inbox
     from .routes import insights as r_insights
     from .routes import jobs as r_jobs
     from .routes import library as r_library
+    from .routes import settings as r_settings
     from .routes import wanted as r_wanted
 
     for r in (
@@ -220,6 +273,7 @@ def create_app(settings: Settings | None = None, background: bool = True) -> Fas
         r_console,
         r_jobs,
         r_catalog,
+        r_follow,
         r_find,
         r_get,
         r_artwork,
@@ -227,6 +281,7 @@ def create_app(settings: Settings | None = None, background: bool = True) -> Fas
         r_events,
         r_wanted,
         r_home,
+        r_settings,
     ):
         app.include_router(r.router)
     app.include_router(r_artwork.pages)
@@ -241,7 +296,7 @@ def create_app(settings: Settings | None = None, background: bool = True) -> Fas
 
     @app.get("/sw.js", include_in_schema=False)
     def service_worker():
-        # Served from the root so it may control every page; it only passes requests through.
+        # Served from the root so it may control every page; it only shows notifications.
         return FileResponse(
             HERE / "static" / "sw.js",
             media_type="text/javascript",
@@ -263,8 +318,10 @@ def run() -> None:
             "Old setting names still work but will be dropped; rename %s to BEETBOX_*",
             ", ".join(legacy),
         )
+    # Before anything opens the databases.
+    backup.apply_pending(Settings.from_env().data_dir)
     port = int(os.environ.get("BEETBOX_PORT", "8337"))
-    uvicorn.run(
+    config = uvicorn.Config(
         "beetbox.main:create_served_app",
         factory=True,
         host=os.environ.get("BEETBOX_HOST", "0.0.0.0"),
@@ -275,6 +332,11 @@ def run() -> None:
         # Open live-update streams would otherwise hold a restart up.
         timeout_graceful_shutdown=3,
     )
+    restart.server = uvicorn.Server(config)
+    restart.server.run()
+    restart.follow_up()
+    if not restart.server.started:
+        sys.exit(3)  # as uvicorn.run does when the app can't start
 
 
 if __name__ == "__main__":

@@ -149,6 +149,43 @@ CREATE TABLE IF NOT EXISTS searches (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS searches_wanted ON searches(wanted_id);
+-- Artists, labels and events you follow, and what came out since (see follow.py).
+CREATE TABLE IF NOT EXISTS follows (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    source TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    name TEXT NOT NULL,
+    original TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL DEFAULT 'get',
+    kinds TEXT NOT NULL DEFAULT '[]',
+    mine INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    created_at REAL NOT NULL,
+    checked_at REAL,
+    UNIQUE (kind, source, ref)
+);
+-- What the check of the library's files found (health.py). ``added`` is the track's: beets
+-- gives the number of a removed track to a new one.
+CREATE TABLE IF NOT EXISTS health (
+    item_id INTEGER PRIMARY KEY,
+    added REAL NOT NULL,
+    state TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    checked_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS follow_releases (
+    follow_id INTEGER NOT NULL,
+    release_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    date TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL,
+    wanted_id INTEGER,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (follow_id, release_id)
+);
+CREATE INDEX IF NOT EXISTS follow_releases_state ON follow_releases(state);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -181,9 +218,17 @@ WANTED_MIGRATIONS = (
     ("researched", "INTEGER NOT NULL DEFAULT 0"),
     # What happened to the request, oldest first: [{"at": ts, "text": "..."}].
     ("history", "TEXT NOT NULL DEFAULT '[]'"),
+    # Searched for again by itself: when next, how often it was, and the copies ("origin|
+    # folder") you turned down. quiet: back where it was, so nothing new to tell you.
+    ("next_try", "REAL"),
+    ("retries", "INTEGER NOT NULL DEFAULT 0"),
+    ("refused", "TEXT NOT NULL DEFAULT '[]'"),
+    ("quiet", "INTEGER NOT NULL DEFAULT 0"),
+    # What asked for it when it wasn't you: "follow:3".
+    ("via", "TEXT NOT NULL DEFAULT ''"),
 )
 
-WANTED_JSON = ("tracks", "offers", "tried", "history")
+WANTED_JSON = ("tracks", "offers", "tried", "history", "refused")
 FOLDER_JSON = (
     "tasks", "duplicates", "decisions", "files", "tagkeys", "library", "kept", "imports",
 )  # fmt: skip
@@ -743,6 +788,105 @@ class State:
         rows = self._exec("SELECT key, label FROM dismissed WHERE kind=?", (kind,)).fetchall()
         return {r["key"]: r["label"] for r in rows}
 
+    # --------------------------------------------------------------- following
+
+    def follows(self) -> list[dict[str, Any]]:
+        rows = self._exec("SELECT * FROM follows ORDER BY name COLLATE NOCASE").fetchall()
+        return [{**dict(r), "kinds": json.loads(r["kinds"]), "mine": bool(r["mine"])} for r in rows]
+
+    def follow(self, follow_id: int) -> dict[str, Any] | None:
+        return next((f for f in self.follows() if f["id"] == follow_id), None)
+
+    def add_follow(
+        self, kind: str, source: str, ref: str, name: str, original: str = "", **fields: Any
+    ) -> int:
+        """Follow something; what is followed already stays as it is."""
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO follows "
+                "(kind, source, ref, name, original, mode, kinds, mine, created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    *(kind, source, ref, name, original, fields["mode"]),
+                    *(json.dumps(list(fields["kinds"])), int(fields["mine"]), time.time()),
+                ),
+            )
+            row = self._conn.execute(
+                "SELECT id FROM follows WHERE kind=? AND source=? AND ref=?", (kind, source, ref)
+            ).fetchone()
+        return int(row["id"])
+
+    def update_follow(self, follow_id: int, **fields: Any) -> None:
+        if "kinds" in fields:
+            fields["kinds"] = json.dumps(list(fields["kinds"]))
+        sets = ", ".join(f"{k}=?" for k in fields)
+        self._exec(f"UPDATE follows SET {sets} WHERE id=?", (*fields.values(), follow_id))
+
+    def delete_follow(self, follow_id: int) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM follows WHERE id=?", (follow_id,))
+            self._conn.execute("DELETE FROM follow_releases WHERE follow_id=?", (follow_id,))
+
+    def follow_releases(
+        self, follow_id: int | None, states: tuple[str, ...] = ()
+    ) -> list[dict[str, Any]]:
+        """What came out from one follow, or all (None), newest first. Each is the release
+        with ``follow_id``, ``release_id``, ``state``, ``note``, ``wanted_id`` and ``follow``
+        (its name)."""
+        where, args = ["1"], []
+        if follow_id is not None:
+            where.append("r.follow_id=?")
+            args.append(follow_id)
+        if states:
+            where.append(f"r.state IN ({','.join('?' * len(states))})")
+            args += states
+        rows = self._exec(
+            "SELECT r.*, f.name AS follow, f.kind AS follow_kind FROM follow_releases r "
+            f"JOIN follows f ON f.id = r.follow_id WHERE {' AND '.join(where)} "
+            "ORDER BY r.date DESC, r.release_id",
+            tuple(args),
+        ).fetchall()
+        out = []
+        for r in map(dict, rows):
+            out.append({**json.loads(r.pop("data")), **r})
+        return out
+
+    def save_follow_release(
+        self,
+        follow_id: int,
+        rel: dict[str, Any],
+        state: str,
+        note: str = "",
+        wanted_id: int | None = None,
+    ) -> None:
+        self._exec(
+            "INSERT OR REPLACE INTO follow_releases "
+            "(follow_id, release_id, state, note, date, data, wanted_id, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                *(follow_id, rel["id"], state, note, rel.get("date") or ""),
+                *(json.dumps(rel), wanted_id, time.time()),
+            ),
+        )
+
+    def set_follow_release(
+        self, follow_id: int, release_id: str, state: str, **fields: Any
+    ) -> None:
+        fields = {"state": state, "updated_at": time.time(), **fields}
+        sets = ", ".join(f"{k}=?" for k in fields)
+        self._exec(
+            f"UPDATE follow_releases SET {sets} WHERE follow_id=? AND release_id=?",
+            (*fields.values(), follow_id, release_id),
+        )
+
+    def reconsider_follow_releases(self, follow_id: int) -> None:
+        """Forget which were left out as nobody's of yours, so the next check looks again."""
+        self._exec("DELETE FROM follow_releases WHERE follow_id=? AND state='other'", (follow_id,))
+
+    def prune_follow_releases(self, before: float) -> None:
+        """Forget old "not by anyone of yours" rows: a label's or an event's pile up."""
+        self._exec("DELETE FROM follow_releases WHERE state='other' AND updated_at < ?", (before,))
+
     def dismiss(self, kind: str, key: str, label: str = "") -> None:
         self._exec(
             "INSERT INTO dismissed (kind, key, label, created_at) VALUES (?,?,?,?) "
@@ -752,6 +896,26 @@ class State:
 
     def undismiss(self, kind: str, key: str) -> None:
         self._exec("DELETE FROM dismissed WHERE kind=? AND key=?", (kind, key))
+
+    # ----------------------------------------------------------------- health
+
+    def health(self) -> dict[int, dict[str, Any]]:
+        return {r["item_id"]: dict(r) for r in self._exec("SELECT * FROM health").fetchall()}
+
+    def set_health(self, item_id: int, added: float, state: str, detail: str = "") -> None:
+        self._exec(
+            "INSERT OR REPLACE INTO health (item_id, added, state, detail, checked_at) "
+            "VALUES (?,?,?,?,?)",
+            (item_id, added, state, detail, time.time()),
+        )
+
+    def prune_health(self, keep: list[int]) -> None:
+        """Forget tracks that left the library."""
+        with self._lock:
+            known = {r[0] for r in self._conn.execute("SELECT item_id FROM health")}
+            gone = [(i,) for i in known - set(keep)]
+            if gone:
+                self._conn.executemany("DELETE FROM health WHERE item_id=?", gone)
 
     # ------------------------------------------------------------------ plays
 

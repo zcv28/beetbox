@@ -347,6 +347,20 @@ document.addEventListener("change", (e) => {
   }
 });
 
+// ------------------------------------------------------------ ordered lists
+// Up and down buttons in a data-order list: the order of its boxes is what is sent.
+document.addEventListener("click", (e) => {
+  const b = e.target.closest && e.target.closest("[data-order-move]");
+  if (!b) return;
+  const li = b.closest("li");
+  const up = b.dataset.orderMove === "-1";
+  const other = up ? li.previousElementSibling : li.nextElementSibling;
+  if (!other) return;
+  if (up) other.before(li); else other.after(li);
+  // At an end its button is gone: the other one takes the focus.
+  (getComputedStyle(b).visibility === "hidden" ? li.querySelector(`[data-order-move="${up ? 1 : -1}"]`) : b).focus();
+});
+
 // ------------------------------------------------- Soulseek: choose files
 // The folder page's file list: a tick-all box, and a count and size on the button.
 document.addEventListener("change", (e) => {
@@ -729,7 +743,89 @@ if (window.htmx) {
 })();
 
 // --------------------------------------------------------------- install
-// The service worker only makes beetbox installable as an app; it caches nothing.
+// The service worker makes beetbox installable as an app and shows notifications; it
+// caches nothing.
 if ("serviceWorker" in navigator && document.getElementById("main")) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
+
+// --------------------------------------------------------- notifications
+// Settings › Where notifications go: this browser's own switch. A browser gives its
+// address for messages (a subscription) only after you allow it.
+(() => {
+  const bytes = (text) => {
+    const raw = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
+    return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  };
+  const post = async (url, data) => {
+    const r = await fetch(url, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+    });
+    if (!r.ok || r.redirected) throw new Error("beetbox didn't take it. Reload the page and try again.");
+  };
+  const current = async () => (await navigator.serviceWorker.ready).pushManager.getSubscription();
+
+  const setup = async () => {
+    const box = document.querySelector("[data-push]");
+    if (!box || box.dataset.pushReady) return;
+    box.dataset.pushReady = "1";
+    const say = (text) => { box.querySelector("[data-push-text]").textContent = text; };
+    const on = box.querySelector("[data-push-on]");
+    if (!("PushManager" in window) || !("serviceWorker" in navigator)) {
+      say(window.isSecureContext
+        ? "This browser can't show them. On an iPhone or iPad, add beetbox to the Home Screen first and open it from there."
+        : "Browsers only allow them on a page opened over https.");
+      return;
+    }
+    if (Notification.permission === "denied") {
+      say("This browser blocks them for beetbox. Allow notifications in its settings for this site, then reload.");
+      return;
+    }
+    const sub = await current();
+    const known = [...document.querySelectorAll("[data-push-endpoint]")].find((r) => r.dataset.pushEndpoint === sub?.endpoint);
+    if (known) {
+      known.querySelector("[data-push-here]").hidden = false;
+      say("They are on in this browser.");
+      return;
+    }
+    say("");
+    on.hidden = false;
+    on.addEventListener("click", async () => {
+      on.disabled = true;
+      try {
+        if (await Notification.requestPermission() !== "granted") throw new Error("The browser didn't allow it.");
+        // One made with another key (a restored or new server) can't be used any more.
+        await (await current())?.unsubscribe();
+        const reg = await navigator.serviceWorker.ready;
+        const made = await reg.pushManager.subscribe({
+          userVisibleOnly: true, applicationServerKey: bytes(box.dataset.push),
+        });
+        await post("/settings/push", made.toJSON());
+        location.reload();
+      } catch (e) {
+        say(e.message || "That didn't work.");
+        on.disabled = false;
+      }
+    });
+  };
+  setup();
+  document.addEventListener("htmx:afterSettle", setup);
+})();
+
+// ------------------------------------------------------------ starting over
+// After "Go back to a backup": once beetbox went away and answers again, move on.
+(() => {
+  const el = document.querySelector("[data-restarting]");
+  if (!el) return;
+  const started = Date.now();
+  let away = false;
+  const look = async () => {
+    let up = false;
+    try { up = (await fetch("/healthz", { cache: "no-store" })).ok; } catch { /* not yet */ }
+    away ||= !up;
+    // It can be back before it was ever seen gone.
+    if (up && (away || Date.now() - started > 15000)) location.href = el.dataset.restarting;
+    else setTimeout(look, 700);
+  };
+  setTimeout(look, 700);
+})();

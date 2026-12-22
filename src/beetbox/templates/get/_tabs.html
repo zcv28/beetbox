@@ -3,6 +3,7 @@
 <nav class="tab-list" data-variant="line" aria-label="Get views">
   <a class="tab-trigger" href="/get/missing" {% if tab == 'missing' %}aria-current="page"{% endif %}>Missing</a>
   <a class="tab-trigger" href="/get/discover" {% if tab == 'discover' %}aria-current="page"{% endif %}>Discover</a>
+  <a class="tab-trigger" href="/get/following" {% if tab == 'following' %}aria-current="page"{% endif %}>Following</a>
   {% if sources_enabled %}
   <a class="tab-trigger" href="/get/coming" {% if tab == 'coming' %}aria-current="page"{% endif %}>Coming in</a>
   <a class="tab-trigger" href="/get/find" {% if tab == 'find' %}aria-current="page"{% endif %}>Find</a>

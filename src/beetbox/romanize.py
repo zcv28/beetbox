@@ -478,7 +478,55 @@ NAMES = {
     "鏡音": "Kagamine",
     "巡音": "Megurine",
 }
-_NAMES = re.compile("(" + "|".join(sorted(NAMES, key=len, reverse=True)) + ")")
+
+
+def _any_of(words: Any) -> re.Pattern[str]:
+    return re.compile("(" + "|".join(map(re.escape, sorted(words, key=len, reverse=True))) + ")")
+
+
+_NAMES = _any_of(NAMES)
+
+# Readings you corrected: used for the whole name, and for the word inside other names.
+READINGS_KEY = "readings"
+_yours: dict[str, str] = {}
+_words = dict(NAMES)
+_WORDS_RE = _NAMES
+
+
+def _folded(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", text or "").split())
+
+
+def use_readings(state: Any) -> dict[str, str]:
+    """Take your readings from the state database: at the start, and after each change."""
+    global _yours, _words, _WORDS_RE
+    from . import spelling
+
+    _yours = dict(state.meta(READINGS_KEY) or {})
+    # A single kanji is in too many other words to read it the same way everywhere.
+    inside = {k: v for k, v in _yours.items() if len(k) > 1 and JAPANESE.fullmatch(k)}
+    _words = {**NAMES, **inside}
+    _WORDS_RE = _any_of(_words)
+    spelling.reading.cache_clear()
+    return _yours
+
+
+def remember_readings(state: Any, readings: dict[str, str]) -> list[str]:
+    """Keep corrected readings. Returns the names that were kept."""
+    kept = {
+        _folded(k): " ".join(v.split())
+        for k, v in readings.items()
+        if v.strip() and JAPANESE.search(_folded(k))
+    }
+    if kept:
+        state.edit_meta(READINGS_KEY, lambda m: m.update(kept))
+        use_readings(state)
+    return list(kept)
+
+
+def forget_reading(state: Any, written: str) -> None:
+    state.edit_meta(READINGS_KEY, lambda m: m.pop(written, None))
+    use_readings(state)
 
 
 # Kana, kanji and their marks: the runs of a name that get a reading.
@@ -533,9 +581,9 @@ def _romaji(text: str) -> str:
 
 def _title_words(text: str) -> str:
     words: list[str] = []
-    for part in _NAMES.split(text):
+    for part in _WORDS_RE.split(text):
         if part:
-            words += [NAMES[part]] if part in NAMES else _romaji(part).split()
+            words += [_words[part]] if part in _words else _romaji(part).split()
     return " ".join(w.lower() if w.lower() in SMALL_WORDS else w[:1].upper() + w[1:] for w in words)
 
 
@@ -560,6 +608,8 @@ def reading(text: str) -> str:
     s = unicodedata.normalize("NFKC", (text or "").translate(JA_PUNCT)).translate(JA_PUNCT)
     if not JAPANESE.search(s):
         return ""
+    if mine := _yours.get(_folded(text)):
+        return mine
     out, pos = "", 0
     try:
         for m in JAPANESE.finditer(s):
@@ -627,6 +677,7 @@ def by_hand(album: Any, items: list[Any], lib: Any | None = None) -> list[dict[s
     rows: list[dict[str, Any]] = []
 
     def add(key: str, label: str, obj: Any, field: str, artist: bool = False) -> None:
+        """(``read`` is the machine reading, for a name whose correction is worth keeping.)"""
         current = str(obj.get(field) or "")
         original = str(obj.get(f"{field}_original") or "")
         if not current or (is_latin(current) and not original):
@@ -639,7 +690,10 @@ def by_hand(album: Any, items: list[Any], lib: Any | None = None) -> list[dict[s
         else:
             value, guess = reading(written), True
         rows.append(
-            {"key": key, "label": label, "written": written, "value": value, "guess": guess}
+            {
+                **{"key": key, "label": label, "written": written, "value": value},
+                **{"guess": guess, "read": "" if artist else reading(written)},
+            }
         )
 
     add("album", "Album", album, "album")
@@ -649,6 +703,17 @@ def by_hand(album: Any, items: list[Any], lib: Any | None = None) -> list[dict[s
         if it.artist != album.albumartist:
             add(f"artist-{it.id}", f"Track {it.track} artist", it, "artist", artist=True)
     return rows
+
+
+def corrected(rows: list[dict[str, Any]], form: Any) -> dict[str, str]:
+    """The readings corrected on the by-hand page: names that had the machine's reading
+    and got another."""
+    out = {}
+    for r in rows:
+        typed = str(form.get(r["key"]) or "").strip()
+        if typed and r["read"] and r["value"] == r["read"] and typed != r["read"]:
+            out[r["written"]] = typed
+    return out
 
 
 def typed_names(form: Any, album: Any, items: list[Any]) -> dict[str, Any]:
@@ -829,7 +894,74 @@ def _final_albumartist(
     return aliases.get(name.casefold()) or aliases.get(original.casefold()) or name
 
 
+# -------------------------------------------------------------- preview
+# What the job would change, to look through first. The plan is kept as it was made, and
+# what is applied is that plan, without what you unticked and with what you corrected.
+
+PREVIEW_KEY = "romanize_preview"
+CHOICES_KEY = "romanize_choices"
+FIELDS = (("album", ""), ("title", ""), ("albumartist", "albumartist"), ("artist", "artist"))
+
+
+def change_key(field: str, was: str, new: str) -> str:
+    """The same name changing the same way is one row, wherever it is."""
+    return "\t".join(("artist" if "artist" in field else "name", was, new))
+
+
+def _who(before: dict, after: dict, label: str, how: dict[str, str]) -> None:
+    """Note in ``how`` which fields a step of the plan (``label``) has just changed."""
+    for field, _ in FIELDS:
+        if field in after and after.get(field) != before.get(field):
+            how[field] = label
+
+
+def _planned_change(obj: Any, changes: dict, how: dict[str, str]) -> dict[str, Any]:
+    was = {f: str(obj.get(f) or "") for f, _ in FIELDS if f in changes}
+    return {"set": changes, "was": was, "how": {f: how.get(f, "") for f in was}}
+
+
+def preview_rows(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """The names that would change, dictionary readings first (the likeliest to be wrong)."""
+    rows: dict[str, dict[str, Any]] = {}
+    for a in plan["albums"]:
+        for change in (a["album"], *a["items"].values()):
+            for field, was in change["was"].items():
+                new = change["set"][field]
+                key = change_key(field, was, new)
+                row = rows.setdefault(
+                    key,
+                    {
+                        **{"key": key, "was": was, "new": new, "how": change["how"][field]},
+                        **{"artist": "artist" in field, "albums": {}},
+                    },
+                )
+                row["albums"][a["id"]] = a["name"]
+    out = list(rows.values())
+    out.sort(key=lambda r: (r["how"] != DICTIONARY, r["artist"], r["was"]))
+    return out
+
+
+def _reviewed(obj: Any, change: dict, skip: set[str], edits: dict[str, str]) -> dict[str, Any]:
+    """What of a planned change to apply. A name that isn't what it was is left alone."""
+    out = dict(change["set"])
+    for field, prefix in FIELDS:
+        if field not in change["was"]:
+            continue
+        was, new = change["was"][field], change["set"][field]
+        key = change_key(field, was, new)
+        if key in skip or str(obj.get(field) or "") != was:
+            for k in (*(_artist_fields(prefix, "") if prefix else (field,)), f"{field}_original"):
+                out.pop(k, None)
+        elif edit := edits.get(key):
+            out.update(_artist_fields(prefix, edit) if prefix else {field: edit})
+    return out
+
+
+DICTIONARY, YOUR_LIBRARY = "Dictionary", "Your library"
+
+
 def register_jobs(jobs: JobQueue, settings: Any) -> None:
+    @jobs.register("romanize-preview", lane="net")
     @jobs.register("romanize")
     def romanize(ctx: JobContext) -> None:
         from .artists import ArtistImages, prune_dirs
@@ -845,6 +977,16 @@ def register_jobs(jobs: JobQueue, settings: Any) -> None:
         root = Path(os.fsdecode(lib.directory))
         snap = Snapshot(ctx, "Romanize names")
         ids = ctx.params.get("album_ids")
+        preview = bool(ctx.params.get("preview"))
+        plans: list[dict[str, Any]] = []
+        planned: dict[int, dict[str, Any]] = {}
+        if chosen := ctx.params.get("planned"):
+            plan_ = ctx.state.meta(PREVIEW_KEY) or {}
+            if plan_.get("id") != chosen:
+                raise RomanizeError("the preview was made again since: nothing was changed")
+            planned = {a["id"]: a for a in plan_["albums"]}
+            ids = list(planned) or [-1]
+            skip, edits = set(ctx.params.get("skip") or []), ctx.params.get("edits") or {}
         albums = [lib.get_album(int(i)) for i in ids] if ids else list(lib.albums())
         artists = ArtistRomanizer(ctx.state)
         done = latin = unchanged = failed = read = unsure = 0
@@ -862,7 +1004,16 @@ def register_jobs(jobs: JobQueue, settings: Any) -> None:
                 latin += 1
                 continue
             typed = (ctx.params.get("names") or {}) if ids and len(ids) == 1 else {}
-            if typed:
+            how: dict[Any, dict[str, str]] = {o: {} for o in ("album", *(i.id for i in items))}
+            if planned:
+                mine = planned[album.id]
+                album_changes = _reviewed(album, mine["album"], skip, edits)
+                item_changes = {
+                    i.id: _reviewed(i, mine["items"][str(i.id)], skip, edits)
+                    for i in items
+                    if str(i.id) in mine["items"]
+                }
+            elif typed:
                 album_changes, item_changes = _typed_plan(album, items, typed)
             else:
                 pair, answered = None, True
@@ -875,11 +1026,24 @@ def register_jobs(jobs: JobQueue, settings: Any) -> None:
                         ctx.log(f"{name}: {source} lookup failed ({type(e).__name__}: {e})")
                 album_changes, item_changes = _album_plan(album, items, pair) if pair else ({}, {})
                 plan = (album, items, album_changes, item_changes)
+                before_ = ({}, {})
+
+                def step(
+                    label: str, how=how, album_changes=album_changes, item_changes=item_changes
+                ) -> None:
+                    nonlocal before_
+                    _who(before_[0], album_changes, label, how["album"])
+                    for iid, ch in item_changes.items():
+                        _who(before_[1].get(iid) or {}, ch, label, how[iid])
+                    before_ = (dict(album_changes), {i: dict(c) for i, c in item_changes.items()})
+
+                step(source)
                 if keep:
                     _fill_plan(
                         *plan, lambda n: kept_names.get(n, ""), lambda n: kept_artists.get(n, "")
                     )
                 _resolve_artists(*plan, artists)
+                step("MusicBrainz")
                 # Not when the source didn't answer: it may have better names, and once
                 # they are all in Latin letters the album isn't looked up again.
                 if dictionary and answered:
@@ -890,12 +1054,17 @@ def register_jobs(jobs: JobQueue, settings: Any) -> None:
                         return reading(n) if japanese or kana else ""
 
                     read += _fill_plan(*plan, read_name, lambda n: known.get(n, ""))
+                    step(DICTIONARY)
+                    for h in how.values():  # an artist's name comes from another album
+                        for f in ("albumartist", "artist"):
+                            if h.get(f) == DICTIONARY:
+                                h[f] = YOUR_LIBRARY
                     if not japanese and any(
                         JAPANESE.search(n) for n in _left(album, items, album_changes, item_changes)
                     ):
                         unsure += 1
                         ctx.log(f"{name}: may be Chinese, so its kanji were not read")
-            if "albumartist" in album_changes:
+            if "albumartist" in album_changes and not planned:
                 final = _final_albumartist(
                     album_changes["albumartist"],
                     album_changes.get("albumartist_original", ""),
@@ -916,9 +1085,26 @@ def register_jobs(jobs: JobQueue, settings: Any) -> None:
                 elif typed:
                     unchanged += 1
                     ctx.log(f"{name}: the names typed are the ones it has")
+                elif planned:
+                    unchanged += 1
+                    ctx.log(f"{name}: nothing left to change")
                 else:
                     unchanged += 1
                     ctx.log(f"{name}: nothing romanized; {_left_note(_left(album, items, {}, {}))}")
+                continue
+            if preview:
+                plans.append(
+                    {
+                        "id": album.id,
+                        "name": name,
+                        "album": _planned_change(album, album_changes, how["album"]),
+                        "items": {
+                            str(i.id): _planned_change(i, item_changes[i.id], how[i.id])
+                            for i in items
+                            if item_changes.get(i.id)
+                        },
+                    }
+                )
                 continue
             before = {i.id: i.filepath.parent.parent for i in items}
             if move:
@@ -948,6 +1134,14 @@ def register_jobs(jobs: JobQueue, settings: Any) -> None:
                 if item.id in before:
                     images.moved(before[item.id], item.filepath.parent.parent)
             done += 1
+        if preview:
+            plan_ = {"id": ctx.job_id, "at": time.time(), "albums": plans, "failed": failed}
+            ctx.state.set_meta(CHOICES_KEY, {})
+            ctx.state.set_meta(PREVIEW_KEY, plan_)
+            ctx.log(f"{len(plans)} album(s) would change. Nothing was changed yet.")
+            return
+        if planned:
+            ctx.state.set_meta(PREVIEW_KEY, None)
         if move:
             images.restore(ctx.log)
             for d in prune_dirs(old_dirs, root, settings.artist_image_names):
@@ -963,7 +1157,7 @@ def register_jobs(jobs: JobQueue, settings: Any) -> None:
                 f"{unsure} album(s) have names in kanji that may be Chinese. If one is Japanese, "
                 "romanize it by hand (album page › More actions › Romanize by hand)."
             )
-        if unchanged and not dictionary and not ctx.params.get("names"):
+        if unchanged and not dictionary and not ctx.params.get("names") and not planned:
             ctx.log(
                 "No source romanizes those names: run it again with dictionary readings, "
                 "or romanize an album by hand (album page › More actions › Romanize by hand)."

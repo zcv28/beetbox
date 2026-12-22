@@ -63,7 +63,7 @@
 
 <div class="tab-content">
 {% if not enabled %}
-{% call empty() %}Set <code>LISTENBRAINZ_USER</code> to your ListenBrainz name (the one Jellyfin scrobbles to), and Discover shows albums from your Weekly Exploration and new releases by artists you listen to.{% endcall %}
+{% call empty() %}Enter your ListenBrainz name (the one Jellyfin scrobbles to) in <a href="/settings">Settings</a>, and Discover shows albums from your Weekly Exploration and new releases by artists you listen to.{% endcall %}
 {% else %}
 <p class="lead">Albums ListenBrainz suggests from your listening, and new releases by artists you listen to. Albums you have, dismissed or asked for are left out.</p>
 
@@ -73,7 +73,7 @@
   <div class="alert-content"><p class="alert-title">Reading ListenBrainz</p><p class="alert-description">The lists update by themselves when it's done.</p></div>
 </div>
 {% elif last_job and last_job.status == 'failed' %}
-{% call alert('warn', "Couldn't read ListenBrainz") %}{{ (last_job.error or '')|replace('ListenBrainzError: ', '') }}. Check <code>LISTENBRAINZ_USER</code>, then press Read again. <a href="/jobs/{{ last_job.id }}">Open the job</a>{% endcall %}
+{% call alert('warn', "Couldn't read ListenBrainz") %}{{ (last_job.error or '')|replace('ListenBrainzError: ', '') }}. Check the ListenBrainz user in <a href="/settings">Settings</a>, then press Read again. <a href="/jobs/{{ last_job.id }}">Open the job</a>{% endcall %}
 {% endif %}
 
 <form class="bar" method="post" action="/get/discover/sync">

@@ -10,6 +10,7 @@ A request (a row in the ``wanted`` table) moves through these states:
     lookup       the inbox looks the folder up, by the release that was asked for
     importing    the inbox imports it
     review       it is in the inbox, waiting for you (low match, duplicate, ...)
+    looking      nobody shares it now: it searches again later, by itself
     done | failed | cancelled
 
 The Acquirer (a background thread) drives queued → arrived. The inbox drives
@@ -21,14 +22,17 @@ right (uploaders that answer with the folder's listing first), then another roun
 of searches that waits longer for answers. A release with a romanized name and one
 as written is searched under each before a copy is taken, so the best copy wins
 whichever name its folder uses. Only when the rounds run out does a
-request stop at "choosing" (copies were found, none clearly right) or "failed"
-(nothing found), where you can keep trying, choose a copy, or find it by hand.
+request stop at "choosing" (copies were found, none clearly right) or "looking"
+(nothing found). Either is searched for again now and then without you: who shares a
+rare release changes by the day. With that turned off, nothing found is "failed",
+where you can keep trying, or find it by hand.
 Each request keeps a short history of what was tried.
 """
 
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import logging
 import re
 import threading
@@ -53,19 +57,22 @@ STATES = {
     "lookup": ("running", "Looking up"),
     "importing": ("running", "Importing"),
     "review": ("running", "Waiting for review"),
+    "looking": ("", "Still looking"),
     "done": ("done", "In your library"),
     "failed": ("failed", "Couldn't get it"),
     "cancelled": ("", "Cancelled"),
 }
 DRIVEN = ("queued", "searching", "downloading", "arrived")
 # Requests a download started by hand (Find) can take over.
-ADOPTABLE = ("queued", "searching", "choosing", "failed", "cancelled")
-OPEN = (*DRIVEN, "choosing", "lookup", "importing", "review", "failed")
+ADOPTABLE = ("queued", "searching", "choosing", "looking", "failed", "cancelled")
+OPEN = (*DRIVEN, "choosing", "looking", "lookup", "importing", "review", "failed")
 NEEDS_YOU = ("choosing", "review", "failed")
 # Requests whose folder is in the inbox, being looked up, imported or waiting for review.
 IN_INBOX = ("lookup", "importing", "review")
 # Requests you can stop: everything but a lookup or an import that is running.
-CANCELLABLE = ("queued", "searching", "choosing", "downloading", "arrived", "review")
+CANCELLABLE = (
+    "queued", "searching", "choosing", "looking", "downloading", "arrived", "review",
+)  # fmt: skip
 # Requests that stop until you act on them here (review is decided in the inbox).
 ASKS_YOU = ("choosing", "failed")
 MAX_SEARCHES = 2
@@ -74,6 +81,12 @@ MAX_RESEARCH = 2  # rounds of searches after the first, each waiting longer for 
 SEARCH_WAIT = 30  # seconds a request's first round of searches waits for answers
 MAX_LISTINGS = 6  # copies that look right whose listing is asked for, per search
 KEEP_OFFERS = 6  # the best copies found so far, kept with the request
+# Searched for again without you: daily for a week, then weekly. The odd hours move it
+# around the clock, as uploaders in other time zones are online at other hours.
+LOOKABLE = ("looking", "choosing")
+LOOK_AGAIN = 29 * 3600
+LOOK_AGAIN_LATER = 7 * 86400 + 5 * 3600
+LOOK_DAILY = 7  # how many times before it goes weekly
 HISTORY_KEEP = 60  # entries kept in a request's history
 # A finished download whose folder never shows up in the inbox gives up after this.
 ARRIVAL_TIMEOUT = 600
@@ -95,6 +108,19 @@ def label(w: dict[str, Any]) -> tuple[str, str]:
     return STATES.get(w["status"], ("", w["status"]))
 
 
+def looks_again(w: dict[str, Any]) -> str:
+    """When a request is searched for again by itself, in words ("" when it isn't)."""
+    if w["status"] not in LOOKABLE or not w.get("next_try"):
+        return ""
+    then = dt.datetime.fromtimestamp(w["next_try"])
+    days = (then.date() - dt.date.today()).days
+    if days <= 0:
+        return "later today"
+    if days == 1:
+        return "tomorrow"
+    return f"on {then.day} {then.strftime('%B')}"
+
+
 def reason(w: dict[str, Any]) -> str:
     """Why a request stopped, in one sentence (its status text, unless that is stale)."""
     if copies_gone(w):
@@ -107,6 +133,8 @@ def detail(w: dict[str, Any]) -> str:
     if copies_gone(w):
         return COPIES_GONE_WHY
     text = (w.get("status_text") or "").strip()
+    if w["status"] == "looking" and looks_again(w):
+        return f"{text}. It searches again {looks_again(w)}"
     name = label(w)[1]
     if not text or text == name:
         return ""
@@ -132,6 +160,7 @@ STAGES = {
     "queued": 1,
     "searching": 1,
     "choosing": 1,
+    "looking": 1,
     "downloading": 1,
     "arrived": 1,
     "lookup": 2,
@@ -183,8 +212,9 @@ def from_gap(state: State, row: dict[str, Any], rel: dict[str, Any]) -> tuple[in
 LOSSLESS = {"flac", "alac", "wav", "aiff", "ape", "wavpack", "dsf"}
 
 
-def from_album(state: State, album: Any) -> tuple[int, bool]:
-    """A request for a better copy of an album in the library (it replaces the old one)."""
+def from_album(state: State, album: Any, same_quality: bool = False) -> tuple[int, bool]:
+    """A request for a better copy of an album in the library (it replaces the old one).
+    ``same_quality``: one as good will do, as the files are damaged."""
     old = state.wanted_for_album(album.id)
     if old and old["status"] in OPEN and old["status"] != "failed":
         return old["id"], False
@@ -205,7 +235,7 @@ def from_album(state: State, album: Any) -> tuple[int, bool]:
         lookup_id=lookup,
         album_id=album.id,
         # Lossy now: any lossless copy, or a lossy one with a higher bitrate.
-        min_bitrate=rate if lossy else 0,
+        min_bitrate=max(0, rate - same_quality) if lossy else 0,
         want_lossless=not lossy,
         # An incomplete album's own tracks are not the full tracklist: rank by name then.
         tracks=None
@@ -367,6 +397,7 @@ class Acquirer:
         client_factory=discography.Client,
         interval: float = 5,
         stall_minutes: float = 15,
+        keep_looking: bool = True,
     ):
         self.state = state
         self.source = source
@@ -382,6 +413,8 @@ class Acquirer:
         self.inbox_files = inbox_files or (lambda name: set())
         # A download with no progress for this long is given up on (0: never).
         self.stall_after = stall_minutes * 60
+        # Search again later, by itself, for what nobody shares now.
+        self.keep_looking = keep_looking
         self.client_factory = client_factory
         self.interval = interval
         self._client: discography.Client | None = None
@@ -433,6 +466,7 @@ class Acquirer:
             on_arrival=arrived,
             discard_folder=discard,
             stall_minutes=settings.stall_minutes,
+            keep_looking=settings.keep_looking,
         )
 
     # --------------------------------------------------------------- helpers
@@ -500,12 +534,60 @@ class Acquirer:
                 if now is None or now["status"] == "cancelled":
                     # Its folder may have been tied to it again just as it was stopped.
                     self.state.unlink_wanted(w["id"])
+            self._look_again()
             try:
                 self._watch_fetches()
             except SourceError as e:
                 log.info("watching downloads: %s", e)
             except Exception:
                 log.exception("watching downloads")
+
+    # --------------------------------------------------------- looking again
+
+    def _stop_for_now(self, w: dict[str, Any], status: str, text: str) -> None:
+        """Nothing more to try: "choosing" or "failed", to be searched for again later."""
+        fields: dict[str, Any] = {"next_try": None}
+        if self.keep_looking:
+            n = w.get("retries") or 0
+            fields["next_try"] = time.time() + (LOOK_AGAIN if n < LOOK_DAILY else LOOK_AGAIN_LATER)
+            if status == "failed":
+                status = "looking"
+        self._set(w, status, text, **fields)
+
+    def _look_again(self) -> None:
+        """Search again for one request whose time has come, once nothing else is waiting to
+        search: what you ask for now goes first, and they never crowd the source."""
+        if not self.keep_looking:
+            for w in self.state.wanted_list(("looking",)):
+                self.state.move_wanted(w["id"], "looking", status="failed", next_try=None)
+            return
+        if self.state.wanted_list(("queued", "searching")):
+            return
+        now = time.time()
+        due = [w for w in self.state.wanted_list(LOOKABLE) if (w["next_try"] or now + 1) <= now]
+        if not due:
+            return
+        w = min(due, key=lambda w: w["next_try"])
+        moved_on = self.state.move_wanted(
+            w["id"],
+            w["status"],
+            status="queued",
+            status_text="Looking again",
+            query_idx=0,
+            search_id="",
+            attempts=0,
+            # One round, with the longest wait.
+            researched=MAX_RESEARCH,
+            retries=(w["retries"] or 0) + 1,
+            next_try=None,
+            # A copy that stalled may be the only one, and its uploader back by now. The ones
+            # you turned down stay out.
+            tried=w["refused"] or [],
+            # Copies waited for your pick already: no need to tell you again.
+            quiet=int(w["status"] == "choosing"),
+        )
+        if moved_on:
+            note(self.state, w, "Looking again")
 
     # ------------------------------------------------ downloads from Find
 
@@ -698,12 +780,12 @@ class Acquirer:
         rounds = (w.get("researched") or 0) + 1
         tries = f"{rounds} round{'s' if rounds != 1 else ''} of searches"
         if w["offers"]:
-            self._set(w, "choosing", f"No copy was clearly right after {tries}")
+            self._stop_for_now(w, "choosing", f"No copy was clearly right after {tries}")
             n = len(w["offers"])
             copies = f"{n} cop{'ies' if n != 1 else 'y'} wait{'s' if n == 1 else ''}"
             note(self.state, w, f"Stopped after {tries}: {copies} for your pick")
         else:
-            self._set(w, "failed", f"Nothing found after {tries}")
+            self._stop_for_now(w, "failed", f"Nothing found after {tries}")
             note(self.state, w, f"Stopped after {tries}: nothing found")
 
     def _end_of_round(self, w: dict[str, Any], why: str) -> None:
@@ -862,6 +944,7 @@ class Acquirer:
                 folder=offer["folder_name"],
                 tried=tried,
                 attempts=w["attempts"] + 1,
+                quiet=0,
                 progress_bytes=0,
                 progress_at=time.time(),
                 progress_place=None,
@@ -1040,6 +1123,8 @@ class Acquirer:
                 ),
                 None,
             )
+            refused = [*(w["refused"] or []), f"{w['origin']}|{w['remote_folder']}"]
+            self.state.update_wanted(w["id"], refused=refused)
             try:
                 self.abandon(w, row, f"you skipped {w['origin'] or 'it'}")
             except Stopped:
@@ -1068,13 +1153,15 @@ class Acquirer:
                 note(self.state, w, f"Every copy found was tried: searching again (round {n + 1})")
                 return
         if any(f"{o['origin']}|{o['folder']}" not in tried for o in w["offers"]):
-            self._set(w, "choosing", f"The download failed ({reason}): choose another copy")
+            self._stop_for_now(
+                w, "choosing", f"The download failed ({reason}): choose another copy"
+            )
         elif w["offers"]:
-            self._set(
+            self._stop_for_now(
                 w, "choosing", f"Every copy found failed ({reason}): choose one, or search again"
             )
         else:
-            self._set(w, "failed", f"The download failed ({reason})")
+            self._stop_for_now(w, "failed", f"The download failed ({reason})")
 
     def _arrived(self, w: dict[str, Any]) -> None:
         if self.inbox_folder_exists(w["folder"]):
@@ -1093,7 +1180,7 @@ class Acquirer:
 # Requests waiting on you, or not started, that are over once the album is in
 # the library however it got there: another copy, the console, a re-import.
 # Requests mid-search, mid-download or importing finish on their own.
-SETTLE = ("queued", "choosing", "review", "failed")
+SETTLE = ("queued", "choosing", "looking", "review", "failed")
 SETTLE_EVERY = 300  # seconds between checks from the request loop
 
 

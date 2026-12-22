@@ -2,6 +2,8 @@
 
 beetbox is configured with environment variables, set in `docker-compose.yml`. Only a password (or LDAP) is required; everything else has a default. beets itself is configured in `/config/beets/config.yaml`, written on first start.
 
+The settings you'd change while using the app are also on its **Settings** page; they are marked ⚙ below. A variable that is set wins, and its field on the page shows locked. What you change on the page is kept in beetbox's own state, so the backups include it.
+
 Variables from before the rename (`BEETSUI_*`) still work; the log says which to rename.
 
 ## Sign-in
@@ -35,13 +37,13 @@ After 10 failed sign-ins in five minutes an address has to wait. Behind a proxy 
 |---|---|---|
 | `BEETBOX_INBOX` | `/inbox` | Folder watched for new music (slskd's downloads folder). |
 | `BEETBOX_SCAN_INTERVAL` | `30` | Seconds between inbox scans (at least 5). |
-| `BEETBOX_DEBOUNCE` | `30` | Seconds a folder must stay unchanged before it is looked up. |
-| `BEETBOX_AUTO_PREVIEW` | `true` | Look up new inbox folders on their own. Folders asked for in Get are always looked up. |
-| `BEETBOX_AUTO_IMPORT` | `0` | Import inbox folders on their own when every match is at least this % (0: never). |
-| `BEETBOX_GET_AUTO_IMPORT` | `90` | The same for albums asked for in Get (0: always wait for review). |
-| `BEETBOX_DELETE_AFTER_IMPORT` | `false` | Delete the inbox folder once imported. beets copies by default, so the download stays otherwise. A folder with an album you skipped, or files that matched no track, is kept. |
-| `BEETBOX_PRIMARY_ARTIST` | `false` | Reduce album artists to the main artist on import (e.g. `A feat. B` to `A`). |
-| `BEETBOX_ROMANIZE` | `false` | Romanize Japanese names on import, keeping the originals alongside. |
+| `BEETBOX_DEBOUNCE` ⚙ | `30` | Seconds a folder must stay unchanged before it is looked up. |
+| `BEETBOX_AUTO_PREVIEW` ⚙ | `true` | Look up new inbox folders on their own. Folders asked for in Get are always looked up. |
+| `BEETBOX_AUTO_IMPORT` ⚙ | `0` | Import inbox folders on their own when every match is at least this % (0: never). |
+| `BEETBOX_GET_AUTO_IMPORT` ⚙ | `90` | The same for albums asked for in Get (0: always wait for review). |
+| `BEETBOX_DELETE_AFTER_IMPORT` ⚙ | `false` | Delete the inbox folder once imported. beets copies by default, so the download stays otherwise. A folder with an album you skipped, or files that matched no track, is kept. |
+| `BEETBOX_PRIMARY_ARTIST` ⚙ | `false` | Reduce album artists to the main artist on import (e.g. `A feat. B` to `A`). |
+| `BEETBOX_ROMANIZE` ⚙ | `false` | Romanize Japanese names on import, keeping the originals alongside. |
 
 ## Get (downloads)
 
@@ -49,17 +51,19 @@ After 10 failed sign-ins in five minutes an address has to wait. Behind a proxy 
 |---|---|---|
 | `SLSKD_URL` | | slskd address, e.g. `http://slskd:5030`. Get is off without it. |
 | `SLSKD_API_KEY` | | An API key from slskd's settings. |
-| `BEETBOX_STALL_MINUTES` | `15` | Minutes a download may make no progress before another uploader is tried (0: never). |
-| `LISTENBRAINZ_USER` | | ListenBrainz user whose recommendations and fresh releases Get › Discover shows. |
+| `BEETBOX_STALL_MINUTES` ⚙ | `15` | Minutes a download may make no progress before another uploader is tried (0: never). |
+| `BEETBOX_KEEP_LOOKING` ⚙ | `true` | Search again by itself for an album nobody shares now: about daily for a week, then weekly. Off: it stops as failed until you search again. |
+| `BEETBOX_FOLLOW_HOURS` ⚙ | `24` | Hours between checks for new releases by the artists, labels and events you follow (Get › Following). `0`: only when you press Check now. |
+| `LISTENBRAINZ_USER` ⚙ | | ListenBrainz user whose recommendations and fresh releases Get › Discover shows. |
 
 ## Artwork
 
 | Variable | Default | |
 |---|---|---|
-| `BEETBOX_COVER_SOURCES` | `coverartarchive,fanarttv,theaudiodb,deezer,itunes,discogs,vocadb,touhoudb,utaitedb` | Where album covers are looked for, in order. |
-| `BEETBOX_ARTIST_SOURCES` | `fanarttv,wikidata,theaudiodb,deezer,discogs,vocadb,touhoudb,utaitedb` | Where artist pictures are looked for, in order. |
-| `BEETBOX_ARTWORK_OVERWRITE` | `false` | Replace existing covers and pictures when fetching. |
-| `BEETBOX_MIN_COVER_PX` | `500` | Covers smaller than this on either side are listed as low resolution. |
+| `BEETBOX_COVER_SOURCES` ⚙ | `coverartarchive,fanarttv,theaudiodb,deezer,itunes,discogs,vocadb,touhoudb,utaitedb` | Where album covers are looked for, in order. |
+| `BEETBOX_ARTIST_SOURCES` ⚙ | `fanarttv,wikidata,theaudiodb,deezer,discogs,vocadb,touhoudb,utaitedb` | Where artist pictures are looked for, in order. |
+| `BEETBOX_ARTWORK_OVERWRITE` ⚙ | `false` | Replace existing covers and pictures when fetching. |
+| `BEETBOX_MIN_COVER_PX` ⚙ | `500` | Covers smaller than this on either side are listed as low resolution. |
 | `BEETBOX_ARTIST_IMAGE_NAME` | `folder.jpg` | File name of artist pictures in the artist folder (Jellyfin reads `folder.jpg`). Several, comma-separated: the first is written. |
 | `FANARTTV_API_KEY` | | Enables fanart.tv. |
 | `THEAUDIODB_API_KEY` | `2` | TheAudioDB key; `2` is its free public key. |
@@ -69,20 +73,48 @@ After 10 failed sign-ins in five minutes an address has to wait. Behind a proxy 
 
 | Variable | Default | |
 |---|---|---|
-| `BEETBOX_LYRICS_ROMAJI` | `below` | Romaji in Japanese synced lyrics: `below` each line, `inline` after it, `only` romaji, or `off`. |
+| `BEETBOX_LYRICS_ROMAJI` ⚙ | `below` | Romaji in Japanese synced lyrics: `below` each line, `inline` after it, `only` romaji, or `off`. |
 | `JELLYFIN_URL`, `JELLYFIN_API_KEY` | | Read play counts and favourites from Jellyfin (Insights › Listening). |
-| `JELLYFIN_USER` | | Whose play counts. Empty: the only user, or the first administrator. |
+| `JELLYFIN_USER` ⚙ | | Whose play counts. Empty: the only user, or the first administrator. |
+
+## Better copies
+
+| Variable | Default | |
+|---|---|---|
+| `BEETBOX_AUTO_UPGRADE` ⚙ | `0` | How many better copies to get by itself a day, from what Insights › Upgrades lists: damaged albums first, then the most played. Each replaces the album it is for, once it is imported like any other request. `0`: only the ones you pick. |
+| `BEETBOX_HEALTH_DAYS` ⚙ | `0` | Read every file of the library through to find damaged and missing ones, and lossless files made from lossy ones; again after this many days (180 is plenty). It works on one file at a time at the lowest priority and rests in between, so a big library takes days. `0`: never. |
+
+## Notifications
+
+A message when something needs you or a new release you follow arrives, and a summary once a
+day. They go to every place that is set up: ntfy, Discord, and each browser (or the installed
+app) where you turn them on under Settings. Browsers need beetbox to be open over https; on an
+iPhone or iPad, add it to the Home Screen first.
+
+Messages carry album and artist names. ntfy and Discord can read them (on the public ntfy.sh, so
+can anyone who knows the topic: pick a name nobody guesses, or run your own); messages to
+browsers are encrypted for that browser.
+
+| Variable | Default | |
+|---|---|---|
+| `BEETBOX_NTFY_URL` | | The topic's address, e.g. `https://ntfy.sh/my-topic`. |
+| `BEETBOX_NTFY_TOKEN` | | Access token, for a protected topic. |
+| `BEETBOX_DISCORD_WEBHOOK` | | A webhook's address, from the channel's settings › Integrations. |
+| `BEETBOX_PUBLIC_URL` | | beetbox's address as you open it, e.g. `https://beetbox.example.org`, so ntfy and Discord messages link to the page they are about. |
+| `BEETBOX_NOTIFY_NEEDS` ⚙ | `true` | Tell when a folder waits for review, a copy has to be picked or something failed. |
+| `BEETBOX_NOTIFY_ARRIVALS` ⚙ | `true` | Tell when a release from who you follow is in the library. |
+| `BEETBOX_DIGEST_HOUR` ⚙ | `20` | Hour of the daily summary (0 to 23, in the container's `TZ`), or `off`. |
 
 ## Backups
 
 | Variable | Default | |
 |---|---|---|
-| `BEETBOX_BACKUP_HOURS` | `24` | Hours between copies of the beets library database and beetbox's state (0: none). |
-| `BEETBOX_BACKUP_KEEP` | `7` | How many copies to keep. |
+| `BEETBOX_BACKUP_HOURS` ⚙ | `24` | Hours between copies of the beets library database and beetbox's state (0: none). |
+| `BEETBOX_BACKUP_KEEP` ⚙ | `7` | How many copies to keep. |
 
 Copies go to `/config/beetbox/backups/<date>_<time>/` (`library.db` and `state.db`) and are safe to take while beets is writing. They live on the same disk as the originals: they protect against bad changes, not a failed disk, so include `/config` in your normal backups too.
 
-To restore one, stop the container, copy its `library.db` over `/config/beets/library.db` (and `state.db` over `/config/beetbox/state.db` if wanted), and start it again.
+To go back to one, open Settings › Go back to a backup: beetbox copies what is there now, starts over, and puts the chosen copy back. Music files aren't touched. By hand: stop the container, copy its `library.db` over `/config/beets/library.db` (and `state.db` over `/config/beetbox/state.db` if wanted), and start it again.
 
 ## Container
 

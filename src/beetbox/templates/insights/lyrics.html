@@ -5,7 +5,7 @@
 {% block content %}
 {% set tab = 'lyrics' %}{% include "insights/_tabs.html" %}
 <div class="tab-content">
-<p class="lead">Time-synced lyrics from <a href="https://lrclib.net" target="_blank" rel="noopener noreferrer">LRCLIB</a>, looked up by the original names first. Japanese songs get romaji {{ {'below': 'under each line', 'inline': 'after each line (line / romaji)', 'only': 'instead of the Japanese', 'off': '(turned off)'}[mode] }} (<code>BEETBOX_LYRICS_ROMAJI</code>), taken from VocaDB's romanized lyrics when they line up, otherwise generated. The lyrics are written into the files, where Jellyfin picks them up. Albums and tracks also have a Synced lyrics button.</p>
+<p class="lead">Time-synced lyrics from <a href="https://lrclib.net" target="_blank" rel="noopener noreferrer">LRCLIB</a>, looked up by the original names first. Japanese songs get romaji {{ {'below': 'under each line', 'inline': 'after each line (line / romaji)', 'only': 'instead of the Japanese', 'off': '(turned off)'}[mode] }} (<a href="/settings">Settings</a>), taken from VocaDB's romanized lyrics when they line up, otherwise generated. The lyrics are written into the files, where Jellyfin picks them up. Albums and tracks also have a Synced lyrics button.</p>
 <div class="bar">
   <span class="stat"><span class="mono">{{ '{:,}'.format(cov.synced) }}/{{ '{:,}'.format(cov.tracks) }}</span> synced</span>
   <span class="hint">{{ cov.plain }} track{{ 's' if cov.plain != 1 }} with plain lyrics · {{ cov.instrumental }} instrumental · {{ [cov.tracks - cov.synced - cov.plain - cov.instrumental, 0]|max }} without lyrics</span>

@@ -41,9 +41,18 @@
     {% set find_url = '/get/find?q=' ~ (w.artist ~ ' ' ~ w.album)|q ~ '&artist=' ~ w.artist|q ~ '&album=' ~ w.album|q ~ '&w=' ~ w.id %}
     {% if w.status in ('choosing', 'failed') %}
     <div class="ask">
-      <p class="hint">{% if w.status == 'choosing' and w.offers %}It found {{ w.offers|length }} cop{{ 'ies' if w.offers|length != 1 else 'y' }} but wasn't sure of any, so nothing was downloaded. {% endif %}Search again starts over and skips copies that already failed. Or find it yourself, or put the files in the inbox and import them there: either way this closes once the album is in your library.</p>
+      <p class="hint">{% if w.status == 'choosing' and w.offers %}It found {{ w.offers|length }} cop{{ 'ies' if w.offers|length != 1 else 'y' }} but wasn't sure of any, so nothing was downloaded. {% endif %}Search again starts over and skips copies that already failed. Or find it yourself, or put the files in the inbox and import them there: either way this closes once the album is in your library.{% if looks_again(w) %} Meanwhile it searches again {{ looks_again(w) }}, and takes a copy that is clearly right.{% endif %}</p>
       <div class="bar tight">
         {% if w.status == 'choosing' and w.offers %}<form class="inline" method="post" action="/wanted/{{ w.id }}/retry" hx-post="/wanted/{{ w.id }}/retry" hx-swap="none"><button class="btn" data-variant="outline" data-size="sm">Search again</button></form>{% endif %}
+        {% if sources_enabled %}<a class="btn" data-variant="outline" data-size="sm" href="{{ find_url }}">Find by hand</a>{% endif %}
+        <a class="btn" data-variant="ghost" data-size="sm" href="/inbox">Import by hand</a>
+      </div>
+    </div>
+    {% elif w.status == 'looking' %}
+    <div class="ask">
+      <p class="hint">{{ w.status_text }}. It searches again by itself, every day at first and then every week, and imports the album once someone shares it.</p>
+      <div class="bar tight">
+        <form class="inline" method="post" action="/wanted/{{ w.id }}/retry" hx-post="/wanted/{{ w.id }}/retry" hx-swap="none"><button class="btn" data-variant="outline" data-size="sm">Search now</button></form>
         {% if sources_enabled %}<a class="btn" data-variant="outline" data-size="sm" href="{{ find_url }}">Find by hand</a>{% endif %}
         <a class="btn" data-variant="ghost" data-size="sm" href="/inbox">Import by hand</a>
       </div>
@@ -65,7 +74,7 @@
       {{ artist_links(it) }}
       <span class="spacer"></span>
       {% if w.status == 'downloading' %}<form class="inline" method="post" action="/wanted/{{ w.id }}/skip" hx-post="/wanted/{{ w.id }}/skip" hx-swap="none"><button class="btn" data-variant="outline" data-size="sm">Get it from someone else</button></form>{% endif %}
-      {% if w.status in ('queued', 'searching', 'choosing', 'downloading', 'arrived', 'review') %}
+      {% if w.status in ('queued', 'searching', 'choosing', 'looking', 'downloading', 'arrived', 'review') %}
       <form class="inline" method="post" action="/wanted/{{ w.id }}/cancel" hx-post="/wanted/{{ w.id }}/cancel" hx-swap="none" data-confirm="Stop getting {{ w.album }}?{% if w.status == 'downloading' %} Its download stops too.{% elif w.status in ('arrived', 'review') %} What it downloaded stays in the inbox as a folder like any other.{% endif %}" data-confirm-button="Stop getting it"><button class="btn" data-variant="outline" data-tone="destructive" data-size="sm">Cancel</button></form>
       {% elif w.status == 'failed' %}
       <form class="inline" method="post" action="/wanted/{{ w.id }}/remove" hx-post="/wanted/{{ w.id }}/remove" hx-target="closest .release-row" hx-swap="delete"><button class="btn" data-variant="outline" data-tone="destructive" data-size="sm">Remove from the list</button></form>
@@ -123,7 +132,8 @@
 </form>
 {% endif %}
 {% set needs = items|selectattr('group', 'equalto', 'needs')|list %}
-{% set moving = items|rejectattr('group', 'equalto', 'needs')|list %}
+{% set looking = items|selectattr('group', 'equalto', 'looking')|list %}
+{% set moving = items|rejectattr('group', 'in', ['needs', 'looking'])|list %}
 {% set failed = needs|selectattr('kind', 'equalto', 'download')|selectattr('tone', 'equalto', 'destructive')|list %}
 {% set failed_requests = needs|selectattr('kind', 'equalto', 'request')|selectattr('w.status', 'equalto', 'failed')|list %}
 <span hidden data-announce="{{ needs|length }} need{{ 's' if needs|length == 1 }} you, {{ moving|length }} on {{ 'its' if moving|length == 1 else 'their' }} way"></span>
@@ -144,6 +154,15 @@
 <section aria-labelledby="h-on-its-way">
   <div class="section-head"><h2 id="h-on-its-way">On its way <span class="count">{{ moving|length }}</span></h2></div>
   <div class="release-list">{% for it in moving %}{{ row(it) }}{% endfor %}</div>
+</section>
+{% endif %}
+{% if looking %}
+<section aria-labelledby="h-looking">
+  <div class="section-head">
+    <h2 id="h-looking">Still looking <span class="count">{{ looking|length }}</span></h2>
+    <span class="section-actions"><span class="hint">Nobody shares {{ 'it' if looking|length == 1 else 'them' }} now, so {{ 'it is' if looking|length == 1 else 'they are' }} searched for again now and then</span></span>
+  </div>
+  <div class="release-list">{% for it in looking %}{{ row(it) }}{% endfor %}</div>
 </section>
 {% endif %}
 {% if not items and artist %}
