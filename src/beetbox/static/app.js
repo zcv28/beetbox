@@ -442,6 +442,31 @@ document.addEventListener("htmx:afterSwap", (e) => {
   region.dataset.last = text;
 });
 
+// ---------------------------------------------------------------- images
+// Pictures on their way carry data-img="loading" (a pulsing box, app.css), then fade in;
+// one that fails is swapped for the placeholder. load and error don't bubble, so they are
+// caught on the way down, which covers pictures htmx swaps in as well.
+const imgSince = new WeakMap();
+const imgFailed = (img) => {
+  if (img.dataset.img === "failed") return; // the placeholder itself failed
+  img.dataset.img = "failed";
+  img.src = `/static/${/\/artist/.test(img.getAttribute("src") || "") ? "noartist" : "nocover"}.svg`;
+};
+const initImages = (root) => {
+  for (const img of within(root, "img[src]")) {
+    if (img.dataset.img) continue;
+    if (!img.complete) { img.dataset.img = "loading"; imgSince.set(img, performance.now()); }
+    else if (!img.naturalWidth) imgFailed(img); // failed before this script ran
+  }
+};
+document.addEventListener("load", (e) => {
+  const img = e.target;
+  if (img.tagName !== "IMG" || img.dataset.img !== "loading") return;
+  // One that came at once (cached) just shows: lists that refresh must not blink.
+  img.dataset.img = performance.now() - (imgSince.get(img) || 0) > 100 ? "loaded" : "ready";
+}, true);
+document.addEventListener("error", (e) => { if (e.target.tagName === "IMG") imgFailed(e.target); }, true);
+
 // ------------------------------------------------------- tabs that overflow
 // A tab row too wide for the screen scrolls; a fade marks the side with more tabs,
 // and the current tab is kept in view.
@@ -579,6 +604,7 @@ const init = (root) => {
   const field = within(root, "[data-autofocus]")[0];
   if (field && window.matchMedia("(pointer: fine)").matches) field.focus({ preventScroll: true });
 
+  initImages(root);
   for (const form of within(root, "#import-form")) initReview(form);
   for (const grid of within(root, "#artist-grid")) initArtists(grid);
   // An artist's Back link returns to the list as it was left: its filter and letter.

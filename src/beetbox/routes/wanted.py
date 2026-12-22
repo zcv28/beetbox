@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
-
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
@@ -386,7 +384,7 @@ def retry_all(request: Request):
     n = len(failed)
     title = f"Searching again for {n} album{'s' if n != 1 else ''}"
     if is_fragment(request):
-        return toast(title, "From the start, skipping copies that failed. Two search at a time.")
+        return toast(title, "From the start, skipping copies that failed. Two searches at a time.")
     flash(request, f"{title}.", "ok")
     return redirect("/get/coming")
 
@@ -424,26 +422,25 @@ def skip(request: Request, wanted_id: int):
 @router.post("/{wanted_id}/cancel")
 def cancel(request: Request, wanted_id: int):
     w = _wanted_or_404(request, wanted_id)
-    source = request.app.state.source
-    if w["status"] == "downloading" and source is not None:
-        watch = request.app.state.source_watch
-        rows = watch.rows if watch else []
-        row = next(
-            (r for r in rows if r["origin"] == w["origin"] and r["folder"] == w["remote_folder"]),
-            None,
-        )
-        if row:
-            with contextlib.suppress(SourceError):
-                ids = [f["id"] for f in row["files"] if f["kind"] in ("queued", "active")]
-                source.cancel(w["origin"], ids, remove=True)
+    acq = getattr(request.app.state, "acquirer", None)
     state = request.app.state.state
-    if w["status"] not in acquire.CANCELLABLE:
+    # Stopped first, so the loop can't move it on (it may be mid-search or starting a
+    # download right now); if it just did, stop it where it got to.
+    for _ in range(5):
+        stopped = w["status"] in acquire.CANCELLABLE and state.move_wanted(
+            wanted_id, w["status"], status="cancelled", status_text="Cancelled"
+        )
+        if stopped or w["status"] not in acquire.CANCELLABLE:
+            break
+        w = _wanted_or_404(request, wanted_id)
+    if not stopped:
         # Its lookup or import is running, or it is over already.
         if is_fragment(request):
             return toast("It can't be stopped right now", kind="destructive")
         flash(request, f"{w['album']} can't be stopped right now.", "wip")
         return redirect(f"/wanted/{wanted_id}")
-    state.update_wanted(wanted_id, status="cancelled", status_text="Cancelled")
+    if w["status"] == "downloading" and acq is not None:
+        acq.cancel_copy(w["origin"], w["remote_folder"])
     acquire.note(state, w, "You stopped getting it")
     # What it downloaded stays in the inbox, as a folder like any other.
     state.unlink_wanted(wanted_id)

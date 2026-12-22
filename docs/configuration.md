@@ -27,6 +27,8 @@ Variables from before the rename (`BEETSUI_*`) still work; the log says which to
 
 Behind Authentik forward auth (or any proxy that sends the user and groups as headers), beetbox can skip its own login: set `BEETBOX_TRUSTED_PROXIES` to the proxy, and `BEETBOX_LOGOUT_URL` so Log out also signs out of the proxy. Headers are only believed when the connection itself comes from that proxy (not from `X-Forwarded-For`), so other containers on the network can't sign in by sending them. The proxy must also drop these headers when a browser sends them; with Caddy, add `request_header -X-Authentik-Username` and `request_header -X-Authentik-Groups` to the site and keep `forward_auth` inside a `route` block (as Authentik's example does), so the removal runs first: Caddy otherwise orders `forward_auth` before `request_header`, which would remove the real ones. With proxy sign-in on, `BEETBOX_PASSWORD` is optional, and LDAP or the password still work for requests that don't come through the proxy.
 
+After 10 failed sign-ins in five minutes an address has to wait. Behind a proxy in `BEETBOX_TRUSTED_PROXIES` that is the browser's own address, as the proxy reports it in `X-Forwarded-For`; behind any other proxy it is the last address in that header, and everyone behind the proxy together gets 50.
+
 ## Inbox and import
 
 | Variable | Default | |
@@ -37,7 +39,7 @@ Behind Authentik forward auth (or any proxy that sends the user and groups as he
 | `BEETBOX_AUTO_PREVIEW` | `true` | Look up new inbox folders on their own. Folders asked for in Get are always looked up. |
 | `BEETBOX_AUTO_IMPORT` | `0` | Import inbox folders on their own when every match is at least this % (0: never). |
 | `BEETBOX_GET_AUTO_IMPORT` | `90` | The same for albums asked for in Get (0: always wait for review). |
-| `BEETBOX_DELETE_AFTER_IMPORT` | `false` | Delete the inbox folder once imported. beets copies by default, so the download stays otherwise. |
+| `BEETBOX_DELETE_AFTER_IMPORT` | `false` | Delete the inbox folder once imported. beets copies by default, so the download stays otherwise. A folder with an album you skipped, or files that matched no track, is kept. |
 | `BEETBOX_PRIMARY_ARTIST` | `false` | Reduce album artists to the main artist on import (e.g. `A feat. B` to `A`). |
 | `BEETBOX_ROMANIZE` | `false` | Romanize Japanese names on import, keeping the originals alongside. |
 

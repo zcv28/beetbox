@@ -44,12 +44,13 @@
 {% endif %}
 
 {% if folder.status == 'imported' or folder.library %}
-{% call alert('ok', 'Imported into the library' if folder.status == 'imported' else 'Already in your library') %}
+{% set part = not deletable and not busy %}
+{% call alert('wip' if part else 'ok', ('Partly imported' if part else 'Imported into the library') if folder.status == 'imported' else ('Partly in your library' if part else 'Already in your library')) %}
   {% if folder.library %}<ul>{% for a in folder.library %}<li><a href="/library/album/{{ a.id }}"{{ (a.albumartist ~ a.album)|lang }}>{{ a.albumartist }} – {{ a.album }}</a> <span class="hint">({{ a.how }})</span></li>{% endfor %}</ul>{% endif %}
-  <p class="hint">The source files are still in the inbox.</p>
+  {% if folder.kept %}<p>Not imported, still in this folder: {{ folder.kept|join(', ') }}. Pick a match for {{ "them" if folder.kept|length != 1 else "it" }} below and skip the rest to import {{ "them" if folder.kept|length != 1 else "it" }}.</p>{% else %}<p class="hint">The source files are still in the inbox.</p>{% endif %}
   <div class="bar tight">
     {% if queue.next %}<a class="btn" data-size="sm" href="/inbox/folder?f={{ queue.next|q }}">Next folder{{ icon('arrow-right') }}</a>{% else %}<a class="btn" data-size="sm" href="/inbox">Back to the inbox</a>{% endif %}
-    <form class="inline" method="post" action="/inbox/folder/delete" data-confirm="Delete {{ folder.path }} from the inbox? The imported copy in the library stays." data-confirm-button="Delete source folder">
+    <form class="inline" method="post" action="/inbox/folder/delete" data-confirm="{% if part %}Only part of {{ folder.path }} is in your library{% if folder.kept %} (not {{ folder.kept|join(', ') }}){% endif %}. Delete it and all its files from the inbox? This cannot be undone.{% else %}Delete {{ folder.path }} from the inbox? The imported copy in the library stays.{% endif %}" data-confirm-button="Delete source folder">
       <input type="hidden" name="f" value="{{ folder.path }}">
       <button class="btn" data-variant="outline" data-tone="destructive" data-size="sm" {% if busy %}disabled{% endif %}>Delete source folder</button>
     </form>

@@ -41,7 +41,7 @@ def test_rank_finds_the_release_under_its_reading():
 
 
 def test_search_by_hand_suggests_the_other_spellings():
-    assert other_spellings("ナナヲアカリ ぴ", None) == ["Nanawoakari pi"]
+    assert other_spellings("ナナヲアカリ ぴ", None) == ["Nanawoakari Pi"]
     assert other_spellings("Some Artist Album", None) == []
     release = {"artist": "Nanawo Akari", "album": "ぴ", "w": None}
     assert other_spellings("Nanawo Akari ぴ", release) == ["Nanawo Akari Pi"]

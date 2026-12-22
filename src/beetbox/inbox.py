@@ -165,6 +165,59 @@ def is_within(path: Path, root: Path) -> bool:
         return False
 
 
+def deletable(row: dict[str, Any]) -> bool:
+    """Can a folder go in bulk: is everything in it in the library, as far as is known?
+
+    A folder of several albums counts only when each of them is there, and one that kept
+    something its import left out never does.
+    """
+    if row["status"] in ("queued", "previewing", "importing") or row.get("kept"):
+        return False
+    if row["status"] == "imported":
+        # Folders imported before ``kept`` existed still have the choices made for them.
+        return bool(row.get("imports")) or not any(
+            d.get("action") == "skip" for d in row["decisions"].values()
+        )
+    if not row["library"]:
+        return False
+    if row["tasks"]:
+        names = [(t["cur_album"] or "").casefold() for t in row["tasks"]]
+    elif sum(1 for f in row["files"] if f["audio"]) > MAX_TAGGED_FILES:
+        return False  # not all of its tags were read
+    else:
+        names = list({album.casefold() for _, album in row["tagkeys"].get("pairs", [])})
+    have = {a["album"].casefold() for a in row["library"]}
+    return len(names) <= 1 or all(n in have for n in names)
+
+
+def _imports(
+    outcomes: dict[str, importer.TaskOutcome], before: dict[str, list[str]]
+) -> dict[str, list[str]]:
+    """The albums imported from a folder so far, each with its files that matched no track."""
+    now = {
+        key: [os.path.basename(p) for p in o.left]
+        for key, o in outcomes.items()
+        if o.result == "imported"
+    }
+    return {**before, **now}
+
+
+def _left_out(
+    outcomes: dict[str, importer.TaskOutcome], tasks: list[dict], imports: dict[str, list[str]]
+) -> list[str]:
+    """What is only in the folder: albums never imported from it, files matching no track.
+
+    An album skipped now but imported from here before isn't left out."""
+    names = {t["key"]: t["cur_album"] or t["cur_artist"] for t in tasks}
+    left = []
+    for key, o in outcomes.items():
+        if key in imports:
+            left += imports[key]
+        elif not o.have:
+            left.append(names.get(key) or os.path.basename(key.splitlines()[0]))
+    return left
+
+
 class Inbox:
     def __init__(self, settings: Settings, state: State, jobs: JobQueue):
         self.settings = settings
@@ -237,6 +290,7 @@ class Inbox:
                     tasks=[],
                     best=None,
                     duplicates={},
+                    imports={},
                     error=None,
                     files=files,
                     tagkeys=read_tag_keys(entry, files),
@@ -255,6 +309,7 @@ class Inbox:
                     tasks=[],
                     best=None,
                     duplicates={},
+                    imports={},
                     error=None,
                     files=files,
                     tagkeys=read_tag_keys(entry, files),
@@ -309,12 +364,10 @@ class Inbox:
                 self.state.upsert_folder(row["path"], library=matches)
 
     def delete_imported(self) -> list[str]:
-        """Delete every idle inbox folder that is imported or already in the library."""
+        """Delete every idle inbox folder whose music is all in the library."""
         deleted = []
         for row in self.state.folders():
-            if row["status"] in ("queued", "previewing", "importing"):
-                continue
-            if row["status"] == "imported" or row["library"]:
+            if deletable(row):
                 try:
                     self.delete_source(row["path"])
                     deleted.append(row["path"])
@@ -444,6 +497,9 @@ class Inbox:
             files=files,
             duplicates={},
             decisions=_default_decisions(tasks),
+            kept=[],
+            # Still true of the same files, whatever they are looked up as.
+            imports=old.get("imports") or {} if old.get("signature") == sig else {},
         )
         self.refresh_library_matches(only=rel)
         for t in tasks:
@@ -506,6 +562,9 @@ class Inbox:
             if wanted:
                 acquire.inbox_imported(self.state, wanted, False, f"the import failed ({e})")
             raise
+        # Noted at once: this may end in a question about the rest.
+        imports = _imports(outcomes, row["imports"])
+        self.state.upsert_folder(rel, imports=imports)
         dups: dict[str, Any] = {}
         problems = []
         for key, o in outcomes.items():
@@ -542,14 +601,23 @@ class Inbox:
 
         acquire.settle(self.state, beets_ctx.lib())
         self._covers_from_releases(ctx, row["decisions"], outcomes)
-        if path.exists() and self.settings.delete_after_import:
+        kept = _left_out(outcomes, row["tasks"], imports)
+        if kept:
+            ctx.log(f"Not imported, still in the inbox: {', '.join(kept)}")
+        if path.exists() and self.settings.delete_after_import and not kept:
             ctx.log(f"Deleting source folder {path}")
             shutil.rmtree(path, ignore_errors=True)
             self.state.delete_folder(rel)
             return
         sig, files = scan_folder(path) if path.exists() else ("", [])
         self.state.upsert_folder(
-            rel, status="imported", signature=sig, files=files, error=None, duplicates={}
+            rel,
+            status="imported",
+            signature=sig,
+            files=files,
+            error=None,
+            duplicates={},
+            kept=kept,
         )
         self.refresh_library_matches(only=rel)
 

@@ -44,7 +44,7 @@
 {# An inline message: {% call alert('warning', 'Title') %}What happened and what to do.{% endcall %}
    A failure interrupts a screen reader (role alert); pass standing=True for a condition that
    stays on screen across pages, so it is not announced again on every page. #}
-{% macro alert(kind='info', title=None, standing=False) -%}
+{% macro alert(kind='info', title=None, standing=False, action=None) -%}
 {% set st = KIND_STATUS.get(kind, 'info') -%}
 <div class="alert" data-status="{{ st }}" role="{{ 'alert' if st == 'destructive' and not standing else 'status' }}">
   {{ icon(st, 'alert-icon') }}
@@ -52,6 +52,7 @@
     {% if title %}<p class="alert-title">{{ title }}</p>{% endif %}
     <div class="alert-body">{{ caller() }}</div>
   </div>
+  {% if action %}<div class="alert-action">{{ action }}</div>{% endif %}
 </div>
 {%- endmacro %}
 

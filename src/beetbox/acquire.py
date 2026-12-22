@@ -28,6 +28,7 @@ Each request keeps a short history of what was tried.
 
 from __future__ import annotations
 
+import copy
 import logging
 import re
 import threading
@@ -349,6 +350,10 @@ def distinctive(title: str) -> bool:
 # ------------------------------------------------------------------- engine
 
 
+class Stopped(Exception):
+    """The request was cancelled, removed or restarted while the loop was working on it."""
+
+
 class Acquirer:
     def __init__(
         self,
@@ -433,8 +438,15 @@ class Acquirer:
     # --------------------------------------------------------------- helpers
 
     def _set(self, w: dict[str, Any], status: str, text: str = "", **fields: Any) -> None:
-        self.state.update_wanted(w["id"], status=status, status_text=text, **fields)
-        w.update(status=status, status_text=text, **fields)
+        """Move a request on, unless you stopped it since it was read (then: Stopped)."""
+        fields = {"status": status, "status_text": text, **fields}
+        self._update(w, **fields)
+        w.update(fields)
+
+    def _update(self, w: dict[str, Any], **fields: Any) -> None:
+        """Change a request where it is, under the same condition."""
+        if not self.state.move_wanted(w["id"], w["status"], **fields):
+            raise Stopped
 
     @property
     def client(self) -> discography.Client:
@@ -452,7 +464,12 @@ class Acquirer:
         with self._lock:
             rows = self.state.wanted_list(DRIVEN)
             searching = sum(1 for w in rows if w["status"] == "searching")
-            for w in rows:
+            for row in rows:
+                # Read again: the ones before it may have taken a while, and you may have
+                # cancelled this one meanwhile.
+                w = self.state.wanted(row["id"])
+                if w is None or w["status"] not in DRIVEN:
+                    continue
                 try:
                     if w["status"] == "queued":
                         if searching >= MAX_SEARCHES:
@@ -465,12 +482,24 @@ class Acquirer:
                         self._downloading(w)
                     elif w["status"] == "arrived":
                         self._arrived(w)
+                except Stopped:
+                    log.info("request %s was stopped", w["id"])
                 except SourceError as e:
                     # The source is down or refused: try again on a later tick.
                     self.state.update_wanted(w["id"], error=str(e))
                 except Exception as e:  # a bug must not stop the other requests
                     log.exception("request %s", w["id"])
-                    self._set(w, "failed", "Something went wrong", error=str(e))
+                    self.state.move_wanted(
+                        w["id"],
+                        w["status"],
+                        status="failed",
+                        status_text="Something went wrong",
+                        error=str(e),
+                    )
+                now = self.state.wanted(w["id"])
+                if now is None or now["status"] == "cancelled":
+                    # Its folder may have been tied to it again just as it was stopped.
+                    self.state.unlink_wanted(w["id"])
             try:
                 self._watch_fetches()
             except SourceError as e:
@@ -485,6 +514,7 @@ class Acquirer:
         uploader rejects it or stalls, or you ask for another copy. Nobody else has it, even
         after searching again: mark it stuck for you to choose."""
         fetches = self.state.meta(FETCHES_KEY) or {}
+        before = copy.deepcopy(fetches)
         with self._skips_lock:
             skips, self._skips = self._skips, {}
         for key, name in skips.items():
@@ -542,7 +572,7 @@ class Acquirer:
                 fetches[new_key] = fetches.pop(key)
             changed = True
         if changed:
-            self.state.set_meta(FETCHES_KEY, fetches)
+            self.state.edit_meta(FETCHES_KEY, lambda now: _merge_fetches(now, before, fetches))
 
     def another(self, origin: str, folder: str, folder_name: str) -> None:
         """You asked for another copy of a download from Find. The loop switches to the
@@ -818,22 +848,42 @@ class Acquirer:
             self.state.update_wanted(w["id"], tried=tried)
             w["tried"] = tried
             return False
+        now = self.state.wanted(w["id"])
+        if now is None or now["status"] != w["status"]:
+            raise Stopped
         self.source.fetch(offer["origin"], files)
-        self._set(
-            w,
-            "downloading",
-            f"Downloading from {offer['origin']}",
-            origin=offer["origin"],
-            remote_folder=offer["folder"],
-            folder=offer["folder_name"],
-            tried=tried,
-            attempts=w["attempts"] + 1,
-            progress_bytes=0,
-            progress_at=time.time(),
-            progress_place=None,
-        )
+        try:
+            self._set(
+                w,
+                "downloading",
+                f"Downloading from {offer['origin']}",
+                origin=offer["origin"],
+                remote_folder=offer["folder"],
+                folder=offer["folder_name"],
+                tried=tried,
+                attempts=w["attempts"] + 1,
+                progress_bytes=0,
+                progress_at=time.time(),
+                progress_place=None,
+            )
+        except Stopped:
+            # Stopped as the download started: that goes too.
+            self.cancel_copy(offer["origin"], offer["folder"])
+            raise
         note(self.state, w, f"Downloading “{offer['folder_name']}” from {offer['origin']}")
         return True
+
+    def cancel_copy(self, origin: str, folder: str) -> None:
+        """Stop a download at the source, as far as it hasn't finished."""
+        try:
+            for row in self.source.transfers():
+                if row["origin"] == origin and row["folder"] == folder:
+                    files = row.get("files") or []
+                    ids = [f["id"] for f in files if f.get("kind") in ("queued", "active")]
+                    if ids:
+                        self.source.cancel(origin, ids, remove=True)
+        except SourceError as e:
+            log.info("cancelling %s from %s: %s", folder, origin, e)
 
     def adopt(self, w: dict[str, Any], origin: str, folder: str, folder_name: str) -> bool:
         """A copy you downloaded by hand (Find) for this request: follow it as the
@@ -842,20 +892,23 @@ class Acquirer:
             w = self.state.wanted(w["id"]) or {}
             if w.get("status") not in ADOPTABLE:
                 return False
-            self._set(
-                w,
-                "downloading",
-                f"Downloading from {origin}",
-                origin=origin,
-                remote_folder=folder,
-                folder=folder_name,
-                tried=[*(w["tried"] or []), f"{origin}|{folder}"],
-                attempts=w["attempts"] + 1,
-                progress_bytes=0,
-                progress_at=time.time(),
-                progress_place=None,
-                error=None,
-            )
+            try:
+                self._set(
+                    w,
+                    "downloading",
+                    f"Downloading from {origin}",
+                    origin=origin,
+                    remote_folder=folder,
+                    folder=folder_name,
+                    tried=[*(w["tried"] or []), f"{origin}|{folder}"],
+                    attempts=w["attempts"] + 1,
+                    progress_bytes=0,
+                    progress_at=time.time(),
+                    progress_place=None,
+                    error=None,
+                )
+            except Stopped:
+                return False  # a download like any other from Find, then
             note(self.state, w, f"You chose “{folder_name}” from {origin} under Find")
         self.wake()
         return True
@@ -863,12 +916,22 @@ class Acquirer:
     def choose(self, w: dict[str, Any], origin: str, folder: str) -> bool:
         """You picked a copy: download it, whatever its score."""
         with self._lock:
+            # As it is now: the loop may have moved it on since the page was opened.
+            w = self.state.wanted(w["id"]) or {}
             offer = next(
-                (o for o in w["offers"] if o["origin"] == origin and o["folder"] == folder), None
+                (
+                    o
+                    for o in w.get("offers") or []
+                    if o["origin"] == origin and o["folder"] == folder
+                ),
+                None,
             )
             if offer is None:
                 return False
-            return self._fetch(w, offer, check=False)
+            try:
+                return self._fetch(w, offer, check=False)
+            except Stopped:
+                return False
 
     def _downloading(self, w: dict[str, Any]) -> None:
         if w["folder"] and self.inbox_folder_exists(w["folder"]):
@@ -907,8 +970,8 @@ class Acquirer:
             return
         seen = (w["progress_bytes"] or 0, w["progress_place"])
         if moved(row, *seen) or not w["progress_at"]:
-            self.state.update_wanted(
-                w["id"],
+            self._update(
+                w,
                 progress_bytes=row.get("transferred", 0),
                 progress_place=row.get("place"),
                 progress_at=time.time(),
@@ -920,7 +983,7 @@ class Acquirer:
                 return
             if row.get("place") is not None and w["progress_place"] is None:
                 # The first place seen in the queue: a mark to measure from.
-                self.state.update_wanted(w["id"], progress_place=row["place"])
+                self._update(w, progress_place=row["place"])
         pct = row["percent"]
         text = (
             f"Downloading, {pct:.0f}%"
@@ -930,7 +993,7 @@ class Acquirer:
         if row.get("place"):
             text += f", place {row['place']}"
         if text != w["status_text"]:
-            self.state.update_wanted(w["id"], status_text=text)
+            self._update(w, status_text=text)
 
     def giving_up(self, row: dict[str, Any], since: float | None) -> str:
         """Why to stop waiting on this uploader ("" to keep waiting), when nothing moved."""
@@ -966,6 +1029,9 @@ class Acquirer:
     def skip(self, w: dict[str, Any]) -> None:
         """You asked for another copy than the one downloading."""
         with self._lock:
+            w = self.state.wanted(w["id"]) or {}
+            if w.get("status") != "downloading":
+                return
             row = next(
                 (
                     r
@@ -974,7 +1040,10 @@ class Acquirer:
                 ),
                 None,
             )
-            self.abandon(w, row, f"you skipped {w['origin'] or 'it'}")
+            try:
+                self.abandon(w, row, f"you skipped {w['origin'] or 'it'}")
+            except Stopped:
+                log.info("request %s was stopped", w["id"])
 
     def _next_offer(self, w: dict[str, Any], reason: str) -> None:
         tried = set(w["tried"] or [])
@@ -1081,12 +1150,22 @@ def remember_fetch(
 ) -> None:
     """A download started from Find: enough to find the same folder elsewhere if it
     stalls, and the release it is for when the search knew it."""
-    fetches = state.meta(FETCHES_KEY) or {}
     f = new_fetch(folder_name, search_id, text, tracks)
     if album:
         f.update(artist=artist, album=album)
-    fetches[f"{origin}|{folder}"] = f
-    state.set_meta(FETCHES_KEY, fetches)
+    state.edit_meta(FETCHES_KEY, lambda fetches: fetches.update({f"{origin}|{folder}": f}))
+
+
+def _merge_fetches(now: dict, before: dict, after: dict) -> None:
+    """Put the loop's changes (``before`` to ``after``) into what is stored ``now``: the
+    downloads started from Find while it was working keep theirs."""
+    for key in {**before, **after}:
+        if now.get(key) != before.get(key):
+            continue  # started again meanwhile
+        if key in after:
+            now[key] = after[key]
+        else:
+            now.pop(key, None)
 
 
 def new_fetch(folder_name: str, search_id: str, text: str, tracks: int) -> dict[str, Any]:

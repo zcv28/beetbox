@@ -14,6 +14,7 @@
     <td class="table-cell col-folder">
       <a class="strong folder-link" href="/inbox/folder?f={{ f.path|q }}"{{ f.path|lang }}>{{ f.path }}</a>
       {% if f.error %}<p class="hint">{{ f.error }}</p>{% endif %}
+      {% if f.kept and f.status == 'imported' %}<p class="hint">Not imported: {{ f.kept|join(', ') }}</p>{% endif %}
       {% if f.files %}
       <details class="files" id="files-{{ f.path|uid }}" hx-preserve>
         <summary class="hint">{{ audio|length }} audio file{{ 's' if audio|length != 1 }} · {{ f.files|length }} total · {{ f.files|sum(attribute='size')|size }}</summary>
@@ -27,7 +28,7 @@
     <td class="table-cell hide-sm nowrap mono hint">{{ f.updated_at|ts }}</td>
     <td class="table-cell nowrap col-actions">
       {% if f.status not in ('queued', 'previewing', 'importing') %}
-      <form class="inline" method="post" action="/inbox/folder/delete" hx-post="/inbox/folder/delete" hx-target="closest tr" hx-swap="delete" data-confirm="{% if f.status == 'imported' or f.library %}Delete {{ f.path }} from the inbox? Its files are removed; the library copy stays.{% else %}{{ f.path }} has not been imported. Delete it and all its files from the inbox? This cannot be undone.{% endif %}" data-confirm-button="Delete folder">
+      <form class="inline" method="post" action="/inbox/folder/delete" hx-post="/inbox/folder/delete" hx-target="closest tr" hx-swap="delete" data-confirm="{% if f.deletable %}Delete {{ f.path }} from the inbox? Its files are removed; the library copy stays.{% elif f.status == 'imported' or f.library %}Only part of {{ f.path }} is in your library{% if f.kept %} (not {{ f.kept|join(', ') }}){% endif %}. Delete it and all its files from the inbox? This cannot be undone.{% else %}{{ f.path }} has not been imported. Delete it and all its files from the inbox? This cannot be undone.{% endif %}" data-confirm-button="Delete folder">
         <input type="hidden" name="f" value="{{ f.path }}">
         <input type="hidden" name="back" value="/inbox{% if status %}?status={{ status }}{% endif %}">
         <button class="btn" data-variant="ghost" data-tone="destructive" data-size="icon-sm" aria-label="Delete {{ f.path }}" title="Delete from the inbox">{{ icon('trash') }}</button>

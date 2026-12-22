@@ -9,6 +9,7 @@ import json
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -101,6 +102,15 @@ CREATE TABLE IF NOT EXISTS snapshots (
     undone_by INTEGER
 );
 CREATE INDEX IF NOT EXISTS snapshots_job ON snapshots(job_id);
+-- The old values themselves, one album or track per row, written as the job goes: a job
+-- that fails or is cut short part way can still be undone.
+CREATE TABLE IF NOT EXISTS snapshot_entries (
+    snapshot_id INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    object_id INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (snapshot_id, type, object_id)
+);
 CREATE TABLE IF NOT EXISTS artist_romaji (
     key TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -151,6 +161,10 @@ FOLDER_MIGRATIONS = (
     ("tagkeys", "TEXT NOT NULL DEFAULT '{}'"),
     ("library", "TEXT NOT NULL DEFAULT '[]'"),
     ("wanted_id", "INTEGER"),
+    # Albums (or files) in an imported folder that were not imported with it.
+    ("kept", "TEXT NOT NULL DEFAULT '[]'"),
+    # What was imported from it so far: {task key: [its files that matched no track]}.
+    ("imports", "TEXT NOT NULL DEFAULT '{}'"),
 )
 
 JOB_MIGRATIONS = (
@@ -170,8 +184,10 @@ WANTED_MIGRATIONS = (
 )
 
 WANTED_JSON = ("tracks", "offers", "tried", "history")
-FOLDER_JSON = ("tasks", "duplicates", "decisions", "files", "tagkeys", "library")
-FOLDER_JSON_LISTS = ("tasks", "files", "library")
+FOLDER_JSON = (
+    "tasks", "duplicates", "decisions", "files", "tagkeys", "library", "kept", "imports",
+)  # fmt: skip
+FOLDER_JSON_LISTS = ("tasks", "files", "library", "kept")
 
 
 class State:
@@ -250,6 +266,13 @@ class State:
                     f"INSERT INTO folders ({cols}) VALUES ({qs})", (path, *fields.values())
                 )
 
+    def folders_version(self) -> str:
+        """Changes whenever a folder is added, changes or goes away (cheap: no JSON is read)."""
+        row = self._exec(
+            "SELECT COUNT(*), MAX(updated_at), SUM(updated_at) FROM folders"
+        ).fetchone()
+        return ":".join(str(v) for v in tuple(row))
+
     def delete_folder(self, path: str) -> None:
         self._exec("DELETE FROM folders WHERE path=?", (path,))
 
@@ -308,13 +331,30 @@ class State:
         sets = ", ".join(f"{k}=?" for k in fields)
         self._exec(f"UPDATE wanted SET {sets} WHERE id=?", (*fields.values(), wanted_id))
 
+    def move_wanted(self, wanted_id: int, was: str, **fields: Any) -> bool:
+        """Update a request only if its status is still ``was``. False when it isn't: you
+        cancelled or removed it, or it moved on, since it was read."""
+        fields = {k: (json.dumps(v) if k in WANTED_JSON else v) for k, v in fields.items()}
+        fields["updated_at"] = time.time()
+        sets = ", ".join(f"{k}=?" for k in fields)
+        cur = self._exec(
+            f"UPDATE wanted SET {sets} WHERE id=? AND status=?", (*fields.values(), wanted_id, was)
+        )
+        return cur.rowcount > 0
+
     def link_folder(self, path: str, wanted_id: int) -> None:
         """Mark an inbox folder as the download for a request."""
-        self._exec("UPDATE folders SET wanted_id=? WHERE path=?", (wanted_id, path))
+        self._exec(
+            "UPDATE folders SET wanted_id=?, updated_at=? WHERE path=? AND wanted_id IS NOT ?",
+            (wanted_id, time.time(), path, wanted_id),
+        )
 
     def unlink_wanted(self, wanted_id: int) -> None:
         """Its inbox folder is an ordinary folder again (the request was stopped or removed)."""
-        self._exec("UPDATE folders SET wanted_id=NULL WHERE wanted_id=?", (wanted_id,))
+        self._exec(
+            "UPDATE folders SET wanted_id=NULL, updated_at=? WHERE wanted_id=?",
+            (time.time(), wanted_id),
+        )
 
     def delete_wanted(self, wanted_id: int) -> None:
         self._exec("DELETE FROM wanted WHERE id=?", (wanted_id,))
@@ -324,24 +364,26 @@ class State:
 
     def remove_wanted(self, wanted_id: int) -> None:
         """Delete a request, keeping a copy (the last 20) so Undo can bring it back."""
-        w = self.wanted(wanted_id)
-        if w is None:
-            return
-        kept = self.meta(self.REMOVED_KEY) or {}
-        kept.pop(str(wanted_id), None)
-        kept[str(wanted_id)] = w
-        self.set_meta(self.REMOVED_KEY, dict(list(kept.items())[-20:]))
-        self.delete_wanted(wanted_id)
+        with self._lock:
+            w = self.wanted(wanted_id)
+            if w is None:
+                return
+            kept = self.meta(self.REMOVED_KEY) or {}
+            kept.pop(str(wanted_id), None)
+            kept[str(wanted_id)] = w
+            self.set_meta(self.REMOVED_KEY, dict(list(kept.items())[-20:]))
+            self.delete_wanted(wanted_id)
 
     def restore_wanted(self, wanted_id: int) -> bool:
         """Bring back a request removed with remove_wanted (same ID, same history)."""
-        kept = self.meta(self.REMOVED_KEY) or {}
-        w = kept.pop(str(wanted_id), None)
-        if w is None or self.wanted(wanted_id) is not None:
-            return False
-        self.add_wanted(**w)
-        self.set_meta(self.REMOVED_KEY, kept)
-        return True
+        with self._lock:
+            kept = self.meta(self.REMOVED_KEY) or {}
+            w = kept.pop(str(wanted_id), None)
+            if w is None or self.wanted(wanted_id) is not None:
+                return False
+            self.add_wanted(**w)
+            self.set_meta(self.REMOVED_KEY, kept)
+            return True
 
     # ---------------------------------------------------------------- searches
 
@@ -407,22 +449,29 @@ class State:
         return d
 
     def jobs(
-        self, limit: int = 100, kind: str | None = None, dismissed: bool | None = None
+        self,
+        limit: int = 100,
+        kind: str | None = None,
+        dismissed: bool | None = None,
+        undoable: bool = False,
     ) -> list[dict[str, Any]]:
         """The latest jobs. ``dismissed``: only those you dismissed (True), only the
-        others (False), or all of them (None)."""
+        others (False), or all of them (None). ``undoable``: older ones that can still be
+        undone as well."""
         where, args = [], []
         if kind:
             where.append("kind=?")
             args.append(kind)
         if dismissed is not None:
             where.append(f"dismissed_at IS {'NOT ' if dismissed else ''}NULL")
+        match = f" WHERE {' AND '.join(where)}" if where else ""
+        pick = f"id IN (SELECT id FROM jobs{match} ORDER BY id DESC LIMIT ?)"
+        if undoable:
+            pick = f"({pick} OR id IN (SELECT job_id FROM snapshots WHERE undone_by IS NULL))"
         rows = self._exec(
             "SELECT id, kind, title, status, error, created_at, started_at, finished_at, user, "
-            "dismissed_at FROM jobs"
-            + (f" WHERE {' AND '.join(where)}" if where else "")
-            + " ORDER BY id DESC LIMIT ?",
-            (*args, limit),
+            f"dismissed_at FROM jobs WHERE {' AND '.join([*where, pick])} ORDER BY id DESC",
+            (*args, *args, limit),
         )
         return [dict(r) for r in rows.fetchall()]
 
@@ -477,13 +526,24 @@ class State:
     def append_log(self, job_id: int, text: str) -> None:
         self._exec("UPDATE jobs SET log = log || ? WHERE id=?", (text, job_id))
 
-    def prune_jobs(self, keep: int = 500) -> None:
-        self._exec(
-            "DELETE FROM jobs WHERE id NOT IN (SELECT id FROM jobs ORDER BY id DESC LIMIT ?) "
-            "AND status NOT IN ('queued','running')",
-            (keep,),
-        )
-        self._exec("DELETE FROM snapshots WHERE job_id NOT IN (SELECT id FROM jobs)")
+    def prune_jobs(self, keep: int = 500, keep_undo: int = 100) -> None:
+        """Forget old jobs. The latest ``keep_undo`` that can still be undone stay however
+        many lookups and imports ran since."""
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM jobs WHERE id NOT IN (SELECT id FROM jobs ORDER BY id DESC LIMIT ?) "
+                "AND id NOT IN (SELECT DISTINCT job_id FROM snapshots WHERE undone_by IS NULL "
+                "ORDER BY job_id DESC LIMIT ?) "
+                "AND status NOT IN ('queued','running')",
+                (keep, keep_undo),
+            )
+            # By snapshot, so the entries (one per album and track) are found by their key
+            # instead of all being read after every job.
+            gone = "FROM snapshots WHERE job_id NOT IN (SELECT id FROM jobs)"
+            self._conn.execute(
+                f"DELETE FROM snapshot_entries WHERE snapshot_id IN (SELECT id {gone})"
+            )
+            self._conn.execute(f"DELETE {gone}")
 
     # -------------------------------------------------------------- artist art
 
@@ -566,12 +626,38 @@ class State:
         )
         return int(cur.lastrowid)  # type: ignore[arg-type]
 
+    def extend_snapshot(
+        self, snap_id: int, entries: list[dict[str, Any]], data: dict[str, Any] | None = None
+    ) -> None:
+        """Add records to a snapshot (one saved again replaces itself), and update its options."""
+        with self._lock:
+            self._conn.execute("BEGIN")
+            try:
+                self._conn.executemany(
+                    "INSERT OR REPLACE INTO snapshot_entries (snapshot_id, type, object_id, data) "
+                    "VALUES (?,?,?,?)",
+                    [(snap_id, e["type"], e["id"], json.dumps(e)) for e in entries],
+                )
+                if data is not None:
+                    self._conn.execute(
+                        "UPDATE snapshots SET data=? WHERE id=?", (json.dumps(data), snap_id)
+                    )
+                self._conn.execute("COMMIT")
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+
     def snapshot(self, snap_id: int) -> dict[str, Any] | None:
         row = self._exec("SELECT * FROM snapshots WHERE id=?", (snap_id,)).fetchone()
         if row is None:
             return None
         d = dict(row)
         d["data"] = json.loads(d["data"])
+        rows = self._exec(
+            "SELECT data FROM snapshot_entries WHERE snapshot_id=? ORDER BY rowid", (snap_id,)
+        ).fetchall()
+        # Snapshots from before 1.1.1 hold their records in ``data`` itself.
+        d["data"]["entries"] = [*d["data"].get("entries", []), *(json.loads(r[0]) for r in rows)]
         return d
 
     def snapshot_for_job(self, job_id: int) -> dict[str, Any] | None:
@@ -677,6 +763,14 @@ class State:
     def meta(self, key: str, default: Any = None) -> Any:
         row = self._exec("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         return json.loads(row["value"]) if row else default
+
+    def edit_meta(self, key: str, change: Callable[[dict], None]) -> None:
+        """Read, change and write a stored dict in one step, so no other thread's change
+        to it in between is lost."""
+        with self._lock:
+            value = self.meta(key) or {}
+            change(value)
+            self.set_meta(key, value)
 
     def set_meta(self, key: str, value: Any) -> None:
         self._exec(

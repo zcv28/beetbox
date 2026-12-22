@@ -92,6 +92,35 @@ class TrustedProxies:
         return any(ip in n for n in self.networks) or (bool(self.hosts) and ip in self._host_ips())
 
 
+PEER = "beetbox.peer"  # scope key: the address the connection really came from
+
+
+ATTEMPTS = 10  # failed sign-ins from one address before it has to wait
+PEER_ATTEMPTS = 50  # and from everyone behind an address that only claims to be a proxy
+
+
+def attempt_keys(
+    proxies: TrustedProxies, peer: str | None, forwarded: str
+) -> list[tuple[str, int]]:
+    """Who to count a failed sign-in against, as (key, how many are allowed).
+
+    Behind a trusted proxy: the last address in ``X-Forwarded-For`` that isn't one. The
+    earlier ones are whatever the client sent, so counting by those would let it start
+    afresh on every try.
+
+    Any other connection counts by its own address. If it forwards for someone, that may be
+    a proxy nobody listed, or a client making addresses up: each address it names gets the
+    usual limit, so one visitor can't lock out the rest, and all of them together a higher one.
+    """
+    peer = peer or "?"
+    hops = [h for h in (h.strip() for h in reversed(forwarded.split(","))) if h]
+    if proxies and proxies.trusts(peer):
+        return [(next((h for h in hops if not proxies.trusts(h)), peer), ATTEMPTS)]
+    if hops:
+        return [(f"{peer} for {hops[0]}", ATTEMPTS), (peer, PEER_ATTEMPTS)]
+    return [(peer, ATTEMPTS)]
+
+
 def proxy_user(settings: Settings, proxies: TrustedProxies, peer: str | None, headers):
     """The user a trusted proxy signed in, as ``(name, allowed)``, or None.
 
@@ -109,18 +138,21 @@ def proxy_user(settings: Settings, proxies: TrustedProxies, peer: str | None, he
 class RateLimiter:
     """Slow down brute force: max `limit` failures per key per window."""
 
-    def __init__(self, limit: int = 10, window: float = 300.0):
+    def __init__(self, limit: int = ATTEMPTS, window: float = 300.0):
         self.limit = limit
         self.window = window
         self._fails: dict[str, list[float]] = {}
         self._lock = threading.Lock()
 
-    def blocked(self, key: str) -> bool:
+    def blocked(self, key: str, limit: int | None = None) -> bool:
         now = time.monotonic()
         with self._lock:
             fails = [t for t in self._fails.get(key, []) if now - t < self.window]
-            self._fails[key] = fails
-            return len(fails) >= self.limit
+            if fails:
+                self._fails[key] = fails
+            else:
+                self._fails.pop(key, None)
+            return len(fails) >= (limit or self.limit)
 
     def fail(self, key: str) -> None:
         with self._lock:

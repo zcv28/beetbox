@@ -123,6 +123,10 @@ class TaskOutcome:
     detail: str = ""
     duplicates: list[dict[str, Any]] = field(default_factory=list)
     current: dict[str, Any] = field(default_factory=dict)
+    # Files of an imported album that matched no track, so were not imported with it.
+    left: list[str] = field(default_factory=list)
+    # Skipped because the library has it: you chose to keep the copy there.
+    have: bool = False
 
 
 class ApplySession(_NoResume, ImportSession):
@@ -184,7 +188,8 @@ class ApplySession(_NoResume, ImportSession):
                     new = artists.apply_aliases_to_info(info, self.aliases, known) or new
                     if new:
                         detail += f", album artist {credit!r} -> {new!r}"
-                self.outcomes[key] = TaskOutcome(key, "imported", detail)
+                left = [_s(i.path) for i in getattr(cand, "extra_items", None) or []]
+                self.outcomes[key] = TaskOutcome(key, "imported", detail, left=left)
                 return cand
         self.outcomes[key] = TaskOutcome(
             key, "missing-candidate", f"candidate {wanted_src} {wanted_id} not returned by lookup"
@@ -220,7 +225,7 @@ class ApplySession(_NoResume, ImportSession):
             if action is DuplicateAction.MERGE:
                 self._merge_decision = dec
             if action is DuplicateAction.SKIP:
-                self.outcomes[key] = TaskOutcome(key, "skipped", "duplicate skipped")
+                self.outcomes[key] = TaskOutcome(key, "skipped", "duplicate skipped", have=True)
             return action
         self.outcomes[key] = TaskOutcome(
             key,

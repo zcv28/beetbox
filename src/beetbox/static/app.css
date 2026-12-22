@@ -225,7 +225,22 @@
   .alert-body > :last-child { margin-bottom: 0; }
   .alert-body ul { margin: 0.25rem 0 0.5rem; }
   .alert-body .bar { margin: 0.5rem 0 0; }
+  /* An action at the end (Undo) is centred on the message and never makes it taller. */
+  .alert-action { margin-block: -0.375rem; }
+  .alert-action .btn { white-space: nowrap; }
   .alert-icon.spinner { animation: spinner-rotate 1s linear infinite; }
+
+  /* -------------------------------------------------------------- images */
+  /* Every picture: a muted box that pulses while it loads, then a fade in (app.js sets
+     data-img). One that fails shows the same quiet placeholder as one that is missing. */
+  img[data-img="loading"] { color: transparent; background-color: var(--muted); animation: img-wait 1.6s ease-in-out 150ms infinite; }
+  img[data-img="loaded"] { animation: img-in 200ms ease-out; }
+  img[data-img="failed"] { color: transparent; background-color: var(--muted); }
+  @keyframes img-wait { 50% { background-color: color-mix(in oklch, var(--muted), var(--foreground) 8%); } }
+  @keyframes img-in { from { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    img[data-img="loading"], img[data-img="loaded"] { animation: none; }
+  }
 
   /* ------------------------------------------------- collapsible boxes */
   .box { margin: 1rem 0; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); color: var(--card-foreground); }

@@ -33,7 +33,7 @@ import httpx
 from . import __version__, beets_ctx
 from .history import Snapshot
 from .jobs import JobContext, JobQueue
-from .romanize import VOCADB_SOURCES
+from .romanize import VOCADB_SOURCES, new_reader
 from .settings import Settings
 
 log = logging.getLogger("beetbox.lyrics")
@@ -121,11 +121,9 @@ class Romanizer:
             return line
         if self._cutlet is None:
             try:
-                import cutlet
+                self._cutlet = new_reader()
             except ImportError as e:  # pragma: no cover - installed with beetbox
                 raise LyricsError("romaji needs the cutlet package") from e
-            self._cutlet = cutlet.Cutlet()
-            self._cutlet.use_foreign_spelling = False
         return self._cutlet.romaji(unicodedata.normalize("NFKC", line)).strip()
 
 
@@ -359,6 +357,7 @@ def register_jobs(jobs: JobQueue, settings: Settings, http_factory=http_client) 
                     vocadb_lines = None
             text, how = add_romaji(hit["syncedLyrics"], mode, romanizer, vocadb_lines)
             snap.capture(item, ["lyrics", *META, "lyrics_checked"])
+            snap.save(write=True, move=False)
             item.lyrics = text
             item["lyrics_backend"] = "lrclib"
             item["lyrics_url"] = f"https://lrclib.net/api/get/{hit['id']}" if hit.get("id") else ""
@@ -370,7 +369,6 @@ def register_jobs(jobs: JobQueue, settings: Settings, http_factory=http_client) 
             item.try_sync(write=True, move=False)
             found += 1
             ctx.log(f"  {label}: synced lyrics" + (f", romaji from {how}" if how else ""))
-        snap.save(write=True, move=False)
         ctx.log(f"Done: synced lyrics for {found} of {len(todo)} track(s)")
         if left:
             ctx.log(f"{left} more track(s) to look up: run it again to continue")

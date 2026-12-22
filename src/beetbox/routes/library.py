@@ -275,11 +275,13 @@ def album_run(request: Request, album_id: int, action: str = Form(...)):
     if action not in ALBUM_ACTIONS:
         raise HTTPException(400, "unknown action")
     label, argv = ALBUM_ACTIONS[action]
+    keep = romanize.romanized_names(a, list(a.items())) if action == "mbsync" else {}
     job = request.app.state.console.submit_argv([*argv, f"album_id:{album_id}"], user(request))
     msg = f"{label} for {a.album} queued as job #{job}."
-    if action == "mbsync" and request.app.state.settings.romanize and _romanizable(a):
-        # mbsync writes the source's names back: romanize again right after it.
-        _queue_romanize(request, [album_id], f"Romanize {a.albumartist} - {a.album}")
+    if action == "mbsync" and (keep or (request.app.state.settings.romanize and _romanizable(a))):
+        # mbsync writes the source's names back: romanize again right after it, with the
+        # names it had where no source has any (typed by hand, or read from the dictionary).
+        _queue_romanize(request, [album_id], f"Romanize {a.albumartist} - {a.album}", keep=keep)
         msg += " Names are romanized again afterwards."
     flash(request, msg)
     return redirect(f"/library/album/{album_id}")
@@ -362,15 +364,22 @@ def romanize_page(request: Request):
 
 @router.post("/romanize")
 def romanize_run(
-    request: Request, write: str = Form(""), move: str = Form(""), only_new: str = Form("")
+    request: Request,
+    write: str = Form(""),
+    move: str = Form(""),
+    only_new: str = Form(""),
+    dictionary: str = Form(""),
 ):
     job = _queue_romanize(
         request,
         None,
-        "Romanize names" + (" (albums not done yet)" if only_new else " (whole library)"),
+        "Romanize names"
+        + (" (albums not done yet)" if only_new else " (whole library)")
+        + (", with dictionary readings" if dictionary else ""),
         write=bool(write),
         move=bool(move),
         only_new=bool(only_new),
+        dictionary=bool(dictionary),
     )
     return redirect(f"/jobs/{job}")
 

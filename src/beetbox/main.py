@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
@@ -28,7 +28,7 @@ from . import artists as artists_svc
 from .acquire import Acquirer
 from .artist_pictures import ArtistPictures
 from .artwork.service import Artwork
-from .auth import NOT_IN_GROUP, RateLimiter, TrustedProxies, proxy_user
+from .auth import NOT_IN_GROUP, PEER, RateLimiter, TrustedProxies, proxy_user
 from .backup import Backups, library_path
 from .catalog import Catalog
 from .console import Console
@@ -43,9 +43,6 @@ from .web import HERE
 log = logging.getLogger("beetbox")
 
 PUBLIC_PREFIXES = ("/login", "/static/", "/healthz")
-
-
-PEER = "beetbox.peer"
 
 
 class RecordPeer:
@@ -238,6 +235,8 @@ def create_app(settings: Settings | None = None, background: bool = True) -> Fas
 
     @app.get("/healthz", include_in_schema=False)
     def healthz():
+        if not jobs.alive():
+            return JSONResponse({"ok": False, "error": "a job worker has stopped"}, 503)
         return {"ok": True, "version": __version__}
 
     @app.get("/sw.js", include_in_schema=False)

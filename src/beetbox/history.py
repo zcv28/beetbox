@@ -1,7 +1,8 @@
 """Before-state snapshots of library edits, and the job that restores them.
 
 Every job that changes album or track fields records the old values of the
-fields it touches first. Undo writes those values back with the same
+fields it touches first, album by album, so a job that stops part way can be
+undone too. Undo writes those values back with the same
 write/move options the edit used, so tags and folders follow as well.
 """
 
@@ -28,13 +29,19 @@ def _jsonable(v: Any) -> Any:
 
 
 class Snapshot:
-    """Collects old field values while a job runs; saved once at the end."""
+    """Collects old field values while a job runs.
+
+    Call ``save`` after capturing something and before changing it: what was captured
+    since the last save is written then, so it is there however the job ends.
+    """
 
     def __init__(self, ctx: JobContext, label: str):
         self.ctx = ctx
         self.label = label
-        self.entries: list[dict[str, Any]] = []
         self._entries: dict[tuple[str, int], dict[str, Any]] = {}
+        self._unsaved: dict[tuple[str, int], dict[str, Any]] = {}
+        self._id: int | None = None
+        self._options: dict[str, Any] = {}
 
     def capture(self, obj: Any, keys: Any) -> None:
         """Remember the current value of ``keys`` (the first capture of a key wins)."""
@@ -43,7 +50,6 @@ class Snapshot:
         if entry is None:
             entry = {"type": kind, "id": obj.id, "fields": {}, "absent": []}
             self._entries[(kind, obj.id)] = entry
-            self.entries.append(entry)
         present = set(obj.keys())  # noqa: SIM118 - beets models are not dicts
         for k in dict.fromkeys(keys):
             if k in SKIP or k in entry["fields"] or k in entry["absent"]:
@@ -52,6 +58,7 @@ class Snapshot:
                 entry["fields"][k] = _jsonable(obj.get(k))
             else:
                 entry["absent"].append(k)
+            self._unsaved[(kind, obj.id)] = entry
 
     def capture_album(self, album: Any, keys: Any) -> None:
         """An album and its tracks: album fields are copied down to the tracks."""
@@ -63,14 +70,19 @@ class Snapshot:
                 self.capture(item, item_keys)
 
     def save(self, write: bool, move: bool, **extra: Any) -> int | None:
-        entries = [e for e in self.entries if e["fields"] or e["absent"]]
-        if not entries:
+        """Write what was captured since the last save. Returns the snapshot's ID, or None
+        when nothing has been captured yet."""
+        if self._id is None and not self._unsaved:
             return None
-        return self.ctx.state.add_snapshot(
-            self.ctx.job_id,
-            self.label,
-            {"entries": entries, "write": write, "move": move, **extra},
-        )
+        options = {"write": write, "move": move, **extra}
+        if self._id is None:
+            self._id = self.ctx.state.add_snapshot(self.ctx.job_id, self.label, options)
+            self._options = options
+        if self._unsaved or options != self._options:
+            self.ctx.state.extend_snapshot(self._id, list(self._unsaved.values()), options)
+            self._unsaved.clear()
+            self._options = options
+        return self._id
 
 
 def _restore(lib: Any, entry: dict[str, Any], write: bool, move: bool, ctx: JobContext) -> bool:

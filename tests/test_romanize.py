@@ -220,7 +220,11 @@ def test_romanize_skips_latin_albums_and_reports_missing_romaji(app, client, env
     client.post("/library/romanize", data={"only_new": "1"})
     run_jobs(app)
     log = last_log(app)
-    assert "ナンバーガール - ナンバーガール: no romanized names found" in log
+    assert (
+        'ナンバーガール - ナンバーガール: nothing romanized; 1 name still not in Latin letters, like "ナンバーガール"'
+        in log
+    )
+    assert "run it again with dictionary readings" in log
     assert "Romanized 0 album(s); 1 still have names nobody has romanized, 1 were in Latin" in log
     assert pair == [("VocaDB", "none")]  # the Latin album needed no lookup
 
@@ -377,6 +381,21 @@ NUMBER_GIRL = {
 def test_is_latin_and_latin_name():
     assert romanize.is_latin("Ryūichi Sakamoto & co.") and not romanize.is_latin("ヨルシカ")
     assert not romanize.is_latin("파란노을")
+    # Fullwidth letters, modifier apostrophes and Greek symbols read as Latin text.
+    for name in (
+        "ＢＯＸ",
+        "oʼclock",
+        "Nº 1",
+        "pressing slight against Ω",
+        "PON＊",
+        "TA・MA・TE・BOX",
+    ):
+        assert romanize.is_latin(name), name
+    for name in ("μ's", "Ω", "α・β"):
+        assert romanize.is_latin(name), name
+    # A word in Greek is a name to romanize, with or without Latin next to it.
+    assert not romanize.is_latin("Βασίλης Παπακωνσταντίνου")
+    assert not romanize.is_latin("Χάρις Αλεξίου feat. Someone")
     assert romanize.latin_name(YORUSHIKA) == "Yorushika"
     assert romanize.latin_name(NUMBER_GIRL) == "NUMBER GIRL"
     person = {"name": "米津玄師", "sort_name": "Yonezu, Kenshi", "type": "Person", "aliases": []}
@@ -577,7 +596,7 @@ def test_romanize_by_hand_starts_from_a_reading_and_can_be_undone(app, client, e
     assert "Romanize by hand" in client.get(f"/library/album/{album.id}").text
     rows = {r["key"]: r for r in romanize.by_hand(album, items, lib)}
     assert set(rows) == {"album", f"title-{items[0].id}", f"artist-{items[1].id}"}
-    assert rows["album"]["guess"] and rows["album"]["value"] == "Ni ninshou"
+    assert rows["album"]["guess"] and rows["album"]["value"] == "Ni Ninshou"
     assert rows[f"artist-{items[1].id}"] == {
         "key": f"artist-{items[1].id}",
         "label": "Track 2 artist",
@@ -586,7 +605,7 @@ def test_romanize_by_hand_starts_from_a_reading_and_can_be_undone(app, client, e
         "guess": False,
     }
     page = client.get(f"/library/album/{album.id}/romanize").text
-    assert "Check the machine readings" in page and 'value="Ni ninshou"' in page
+    assert "Check the machine readings" in page and 'value="Ni Ninshou"' in page
 
     r = client.post(
         f"/library/album/{album.id}/romanize/names",
@@ -627,3 +646,169 @@ def test_romanize_by_hand_with_nothing_to_do(app, client, env):
     page = client.get(f"/library/album/{album.id}/romanize").text
     assert "in Latin script already" in page
     assert client.get("/library/album/999/romanize").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "written, read",
+    [
+        ("君の知らない物語", "Kimi no Shiranai Monogatari"),
+        ("Like a 雷火", "Like a Raika"),
+        ("I LOVE MEでいられるように", "I LOVE ME de Irareru You ni"),
+        (
+            "明日の私に幸あれ - From THE FIRST TAKE",
+            "Asu no Watashi ni Sachi Are - From THE FIRST TAKE",
+        ),
+        ("東方紅魔郷 ～ the Embodiment", "Touhou Koumakyou ~ the Embodiment"),
+        ("鏡音リンと私たち", "Kagamine Rin to Watashitachi"),
+        ("ﾊﾛｰ｡｢夜｣", 'Haroo. "Yoru"'),
+        ("私立", "Shiritsu"),
+        ("空間、事情、時間、事象。", "Kuukan, Jijou, Jikan, Jishou."),
+        (
+            "劇場版アニメ映画「ねらわれた学園」特報用BGM",
+            'Gekijou Ban Anime Eiga "Nerawareta Gakuen" Tokuhouyou BGM',
+        ),
+        (
+            "フライングベスト〜知らないの?巷で噂のダメ天使〜",
+            "Furaingu Besuto ~Shiranai no? Chimata de Uwasa no Dame Tenshi~",
+        ),
+        ("note: (不完全なふたりの日々Version)", "note: (Fukanzen na Futari no Hibi Version)"),
+        ("Black★Rock Shooter", ""),
+        ("파란노을", ""),
+    ],
+)
+def test_reading_is_title_case_romaji(written, read):
+    assert romanize.reading(written) == read
+
+
+def test_dictionary_readings_for_names_no_source_romanizes(app, client, env):
+    """kinoue64's 日常消滅 on MusicBrainz, without a transliterated release."""
+    lib = beets_ctx.lib()
+    folder = make_album(env["inbox"] / "k", artist="kinoue64", album="日常消滅", n=2)
+    key = importer.preview_folder(str(folder))[0]["key"]
+    importer.apply_folder(str(folder), {key: {"action": "asis"}})
+    album = lib.albums()[0]
+    album.data_source = "Discogs"
+    album.store()
+    items = sorted(album.items(), key=lambda i: i.track)
+    items[0].title, items[1].title, items[1].artist = "君の知らない物語", "Latin", "ヨルシカ"
+    for it in items:
+        it.store()
+    # Another album already romanizes the track's artist: that name is used.
+    other = make_album(env["inbox"] / "o", artist="Yorushika", album="Other", n=1)
+    key = importer.preview_folder(str(other))[0]["key"]
+    importer.apply_folder(str(other), {key: {"action": "asis"}})
+    o = next(a for a in lib.albums() if a.album == "Other")
+    o.albumartist_original = "ヨルシカ"
+    o.store(inherit=False)
+
+    page = client.get("/library/romanize").text
+    assert 'name="dictionary"' in page
+    r = client.post(
+        "/library/romanize",
+        data={"write": "1", "only_new": "1", "dictionary": "1"},
+        follow_redirects=False,
+    )
+    job_id = int(r.headers["location"].rsplit("/", 1)[1])
+    run_jobs(app)
+    job = app.state.state.job(job_id)
+    assert job["status"] == "done", job["log"]
+    assert (
+        "kinoue64 - 日常消滅 -> kinoue64 - Nichijou Shoumetsu (1 track title, 1 track artist)"
+        in job["log"]
+    )
+    assert "3 name(s) read from the dictionary" in job["log"]
+
+    album = lib.get_album(album.id)
+    assert (album.album, album.album_original) == ("Nichijou Shoumetsu", "日常消滅")
+    items = sorted(album.items(), key=lambda i: i.track)
+    assert (items[0].title, items[0].title_original) == (
+        "Kimi no Shiranai Monogatari",
+        "君の知らない物語",
+    )
+    assert items[1].title == "Latin" and "title_original" not in items[1]
+    assert (items[1].artist, items[1].artist_original) == ("Yorushika", "ヨルシカ")
+    assert MediaFile(str(items[0].filepath)).title_original == "君の知らない物語"
+
+    client.post(f"/jobs/{job_id}/undo")
+    run_jobs(app)
+    album = lib.get_album(album.id)
+    assert album.album == "日常消滅" and "album_original" not in album
+    items = sorted(album.items(), key=lambda i: i.track)
+    assert items[0].title == "君の知らない物語"
+
+
+def _as_is(env, name, album, title="Latin", **fields):
+    folder = make_album(env["inbox"] / name, artist=f"Artist {name}", album=album, n=1)
+    key = importer.preview_folder(str(folder))[0]["key"]
+    importer.apply_folder(str(folder), {key: {"action": "asis"}})
+    a = next(a for a in beets_ctx.lib().albums() if a.album == album)
+    it = a.items()[0]
+    it.title = title
+    it.store()
+    a.update(fields)
+    a.store()
+    return a.id
+
+
+def _read_library(app):
+    params = {"write": False, "move": False, "only_new": True, "dictionary": True}
+    job = app.state.jobs.submit("romanize", "r", params)
+    run_jobs(app)
+    return app.state.state.job(job)["log"]
+
+
+def test_chinese_names_get_no_japanese_reading(app, env):
+    lib = beets_ctx.lib()
+    plain = _as_is(env, "a", "七里香")
+    tagged = _as_is(env, "b", "我们的歌", title="ありがとう", language="zho", script="Hans")
+    japanese = _as_is(env, "c", "日常消滅", language="jpn", script="Jpan")
+    kana = _as_is(env, "d", "残響", title="さよなら")
+    touhou = _as_is(env, "e", "東方紅魔郷")
+    log = _read_library(app)
+    assert lib.get_album(plain).album == "七里香"
+    assert lib.get_album(tagged).album == "我们的歌"
+    assert lib.get_album(tagged).items()[0].title == "Arigatou"  # a cover, in Japanese
+    assert lib.get_album(japanese).album == "Nichijou Shoumetsu"
+    assert lib.get_album(kana).album == "Zankyou"
+    assert lib.get_album(touhou).album == "Touhou Koumakyou"
+    assert "2 album(s) have names in kanji that may be Chinese" in log
+
+
+def test_no_dictionary_readings_when_the_source_did_not_answer(app, env, monkeypatch):
+    lib = beets_ctx.lib()
+    fields = {"data_source": "VocaDB", "mb_albumid": "1", "language": "jpn"}
+    album = _as_is(env, "a", "火星人", title="さよなら", **fields)
+
+    def down(source, album_id):
+        raise OSError("timed out")
+
+    monkeypatch.setattr(romanize, "fetch_pair", down)
+    log = _read_library(app)
+    assert "lookup failed" in log and lib.get_album(album).album == "火星人"
+    assert lib.get_album(album).items()[0].title == "さよなら"
+    # It answers the next time, without names of its own: now they are read.
+    monkeypatch.setattr(romanize, "fetch_pair", lambda source, album_id: None)
+    _read_library(app)
+    assert lib.get_album(album).items()[0].title == "Sayonara"
+
+
+def test_mbsync_keeps_names_no_source_has(app, client, env, monkeypatch):
+    """mbsync writes the names as written back: the ones typed or read before return."""
+    lib = beets_ctx.lib()
+    folder = make_album(env["inbox"] / "k", artist="kinoue64", album="日常消滅", n=1)
+    key = importer.preview_folder(str(folder))[0]["key"]
+    importer.apply_folder(str(folder), {key: {"action": "asis"}})
+    album = lib.albums()[0]
+    album.album, album.album_original = "Everyday Vanishing", "日常消滅"
+    album.store()
+
+    def mbsync(argv, user=None):
+        a = lib.get_album(album.id)
+        a.album = "日常消滅"
+        a.store()
+        return 0
+
+    monkeypatch.setattr(app.state.console, "submit_argv", mbsync)
+    client.post(f"/library/album/{album.id}/run", data={"action": "mbsync"})
+    run_jobs(app)
+    assert lib.get_album(album.id).album == "Everyday Vanishing"

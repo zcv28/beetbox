@@ -10,7 +10,8 @@
   <li><strong>VocaDB, UtaiteDB, TouhouDB:</strong> their Romaji names. Names without a romanization on the site stay as they are.</li>
   <li><strong>MusicBrainz:</strong> the release's Latin-script pseudo-release ("transliterated tracklisting"), when there is one.</li>
   <li><strong>Artists</strong> still in their own script, on albums from any source (also as-is imports): the artist's Latin name on MusicBrainz, its English alias or its sort name ("ヨルシカ" → "Yorushika"). The artist is found by its MusicBrainz ID, or by an exact name search that matches exactly one artist.</li>
-  <li>Names nobody has romanized stay as they are. To romanize them yourself, open the album and pick <em>More actions › Romanize by hand</em>: it starts each name from a dictionary reading for you to correct. To rename one artist everywhere, select it on the <a href="/library/artists">Artists</a> page and type the new name.</li>
+  <li><strong>Dictionary readings</strong> (when you tick them): album and track names still in Japanese are read in romaji ("君の知らない物語" → "Kimi no Shiranai Monogatari"); Latin words in them stay as written. Names in kanji alone are only read when the album is known to be Japanese, so Chinese ones stay as they are, and so do albums whose source didn't answer. An artist gets the name another album in your library already uses for them. Readings can be wrong for names and wordplay: correct an album by hand afterwards.</li>
+  <li>Otherwise names nobody has romanized stay as they are. To romanize them yourself, open the album and pick <em>More actions › Romanize by hand</em>: it starts each name from a dictionary reading for you to correct. To rename one artist everywhere, select it on the <a href="/library/artists">Artists</a> page and type the new name.</li>
 </ul>
 {% if enabled %}{% call alert('ok') %}New imports are romanized (<code>BEETBOX_ROMANIZE=true</code>).{% endcall %}{% else %}{% call alert('info') %}New imports keep the source's names. Set <code>BEETBOX_ROMANIZE=true</code> to romanize them on import too.{% endcall %}{% endif %}
 
@@ -24,12 +25,13 @@
   <div class="bar">
     <label class="checkbox-item"><input class="checkbox" type="checkbox" name="only_new" value="1" checked>Only albums that still have non-Latin names</label>
     <label class="checkbox-item"><input class="checkbox" type="checkbox" name="write" value="1" checked>Write tags</label>
+    <label class="checkbox-item" title="Album and track names no source romanizes are read in romaji. Readings can be wrong for names and wordplay; the job can be undone."><input class="checkbox" type="checkbox" name="dictionary" value="1">Dictionary readings for the rest</label>
     <label class="checkbox-item" title="Folder names follow your path format, so they change to the romanized names. Jellyfin sees moved files as new (play counts and favourites do not follow)."><input class="checkbox" type="checkbox" name="move" value="1" checked>Rename folders and files</label>
     <span class="spacer"></span>
-    <button class="btn" data-size="sm" {% if not status.supported %}disabled aria-describedby="romanize-why"{% endif %}>Romanize library</button>
+    <button class="btn" data-size="sm" {% if not status.sources %}disabled aria-describedby="romanize-why"{% endif %}>Romanize library</button>
   </div>
-  {% if not status.supported %}<p class="hint" id="romanize-why">Nothing to romanize: no album in the library comes from VocaDB, UtaiteDB, TouhouDB or MusicBrainz.</p>{% endif %}
+  {% if not status.sources %}<p class="hint" id="romanize-why">Nothing to romanize: the library has no albums yet.</p>{% elif not status.supported %}<p class="hint">No album comes from VocaDB, UtaiteDB, TouhouDB or MusicBrainz, so only artists and dictionary readings can be romanized.</p>{% endif %}
 </form>
-<p class="hint">One or two lookups per album, so a large library takes a while; the job log shows progress and the result can be undone from the job page. After <code>vdbsync</code>, <code>tdbsync</code> or <code>mbsync</code> in the console, run this again: those commands write the source's names back. (The album page's mbsync button does that by itself.)</p>
+<p class="hint">One or two lookups per album, so a large library takes a while; the job log shows progress and the result can be undone from the job page. After <code>vdbsync</code>, <code>tdbsync</code> or <code>mbsync</code> in the console, run this again: those commands write the source's names back. (The album page's mbsync button does that by itself, and keeps names typed by hand or read from the dictionary.)</p>
 </div>
 {% endblock %}

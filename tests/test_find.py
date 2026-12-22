@@ -411,4 +411,4 @@ def test_search_page_suggests_a_romanized_search(slsk):
         "state": "Completed",
     }
     page = c.get("/get/find/s/s1")
-    assert "Also try" in page.text and 'value="Nanawoakari pi"' in page.text
+    assert "Also try" in page.text and 'value="Nanawoakari Pi"' in page.text

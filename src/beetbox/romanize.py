@@ -20,10 +20,12 @@ lists "Yorushika" as an English alias. The artist is found by its
 MusicBrainz ID, or else by an exact name/alias search that must match
 exactly one artist. Lookups are cached in beetbox's state database.
 
-When no romanized name is found nothing changes. Such an album can be romanized
-by hand: the album page offers every name still in its own script with a machine
-reading (cutlet) to start from, or the romanization another album already uses for
-the same artist. The reading is only a suggestion; nothing is applied unchecked.
+When no romanized name is found nothing changes, unless the library job is asked
+for dictionary readings: then album and track names still in Japanese get a machine
+reading (cutlet, "Kimi no Shiranai Monogatari"), and artists the romanization another
+album already uses for them. Readings can be wrong (names, wordplay), so it is a choice,
+and the job can be undone. An album can also be romanized by hand: the album page offers
+every name still in its own script with a reading to start from.
 """
 
 from __future__ import annotations
@@ -31,8 +33,10 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 import time
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -157,9 +161,18 @@ MBID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 RETRY_EMPTY = 30 * 86400  # look again for artists without a romanized name after a month
 
 
+# Letters that read as Latin text: fullwidth forms are folded first (NFKC).
+LATIN_LIKE = ("LATIN", "MODIFIER LETTER")
+# A Greek letter on its own is a symbol ("against Ω", "μ's"); a word of them is Greek.
+GREEK_SYMBOL = re.compile(
+    r"(?<![\u0370-\u03ff\u1f00-\u1fff])[\u0370-\u03ff](?![\u0370-\u03ff\u1f00-\u1fff])"
+)
+
+
 def is_latin(text: str) -> bool:
-    """True when every letter is a Latin letter (accents allowed)."""
-    return all(unicodedata.name(c, "").startswith("LATIN") for c in text or "" if c.isalpha())
+    """True when every letter is a Latin letter (accents and fullwidth forms allowed)."""
+    text = GREEK_SYMBOL.sub("", unicodedata.normalize("NFKC", text or ""))
+    return all(unicodedata.name(c, "").startswith(LATIN_LIKE) for c in text if c.isalpha())
 
 
 def latin_name(artist: dict[str, Any]) -> str:
@@ -430,21 +443,164 @@ def library_status(lib: Any | None = None) -> dict[str, Any]:
 # -------------------------------------------------------------- by hand
 
 _reader: Any = None
+_reader_lock = threading.Lock()
+
+# Words the dictionary reads another way than people do: 私 is "watakushi" in it.
+WORDS = {"私": "watashi", "日本": "nihon"}
+# Names it doesn't know, and splits into the wrong words. Mostly Touhou and Vocaloid.
+NAMES = {
+    "東方": "Touhou",
+    "紅魔郷": "Koumakyou",
+    "妖々夢": "Youyoumu",
+    "永夜抄": "Eiyashou",
+    "花映塚": "Kaeizuka",
+    "文花帖": "Bunkachou",
+    "風神録": "Fuujinroku",
+    "地霊殿": "Chireiden",
+    "星蓮船": "Seirensen",
+    "神霊廟": "Shinreibyou",
+    "輝針城": "Kishinjou",
+    "紺珠伝": "Kanjuden",
+    "天空璋": "Tenkuushou",
+    "鬼形獣": "Kikeijuu",
+    "虹龍洞": "Kouryuudou",
+    "萃夢想": "Suimusou",
+    "緋想天": "Hisouten",
+    "非想天則": "Hisoutensoku",
+    "心綺楼": "Shinkirou",
+    "幻想郷": "Gensoukyou",
+    "紅魔館": "Koumakan",
+    "博麗": "Hakurei",
+    "霊夢": "Reimu",
+    "霧雨": "Kirisame",
+    "魔理沙": "Marisa",
+    "初音": "Hatsune",
+    "鏡音": "Kagamine",
+    "巡音": "Megurine",
+}
+_NAMES = re.compile("(" + "|".join(sorted(NAMES, key=len, reverse=True)) + ")")
+
+
+# Kana, kanji and their marks: the runs of a name that get a reading.
+JAPANESE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff々〆ヶ]+")
+# Kana alone, which only Japanese is written in (without ・ and ー, which others borrow).
+KANA = re.compile(r"[\u3041-\u3096\u30a1-\u30fa]")
+# Japanese punctuation, as Latin titles write it (NFKC folds the fullwidth rest).
+JA_PUNCT = str.maketrans(
+    {
+        "「": ' "',
+        "」": '" ',
+        "『": ' "',
+        "』": '" ',
+        "、": ", ",
+        "。": ". ",
+        "・": " ",
+        "〜": "~",
+        "～": "~",
+        "【": " [",
+        "】": "] ",
+        "（": " (",
+        "）": ") ",
+    }
+)
+# Particles and the like stay lowercase in a title: "Kimi no Shiranai Monogatari".
+SMALL_WORDS = {
+    "ba", "da", "de", "e", "ga", "he", "ka", "kara", "made", "mo", "na", "nado", "nante",
+    "ne", "ni", "no", "o", "sa", "shika", "te", "to", "tte", "wa", "wo", "ya", "yo", "yori",
+    "ze", "zo",
+}  # fmt: skip
+
+
+def new_reader() -> Any:
+    """A cutlet reader set up for names and lyrics."""
+    import cutlet
+
+    reader = cutlet.Cutlet()
+    # Plain romaji: its English guesses for katakana are too often wrong.
+    reader.use_foreign_spelling = False
+    for word, romaji in WORDS.items():
+        reader.add_exception(word, romaji)
+    return reader
+
+
+def _romaji(text: str) -> str:
+    global _reader
+    with _reader_lock:  # pages, jobs and requests all read names
+        if _reader is None:
+            _reader = new_reader()
+        return _reader.romaji(text)
+
+
+def _title_words(text: str) -> str:
+    words: list[str] = []
+    for part in _NAMES.split(text):
+        if part:
+            words += [NAMES[part]] if part in NAMES else _romaji(part).split()
+    return " ".join(w.lower() if w.lower() in SMALL_WORDS else w[:1].upper() + w[1:] for w in words)
+
+
+def _spaced(prev: str, run: str) -> str:
+    """The space a reading needs after the text before it."""
+    if not prev or prev[-1].isspace():
+        return ""
+    last = prev[-1]
+    if last == '"' or last == "~":
+        # An opening mark hugs the word after it; a closing one is followed by a space.
+        return " " if prev.count(last) % 2 == 0 else ""
+    return " " if last.isalnum() or last in ".,!?:;)]}*" else ""
 
 
 def reading(text: str) -> str:
-    """A machine reading of Japanese text in romaji, to start from; "" if there is none."""
-    global _reader
-    if _reader is None:
-        from .lyrics import Romanizer
+    """Japanese in a name read in romaji, title-cased; "" if it has none.
 
-        _reader = Romanizer()
+    Only the kana and kanji are read: Latin words, numbers and symbols stay as written
+    ("Like a 雷火" is "Like a Raika")."""
+    # Folded first, so half-width katakana (ﾊﾛｰ) is read too; its half-width marks turn
+    # into the usual ones, which are then written the Latin way.
+    s = unicodedata.normalize("NFKC", (text or "").translate(JA_PUNCT)).translate(JA_PUNCT)
+    if not JAPANESE.search(s):
+        return ""
+    out, pos = "", 0
     try:
-        out = _reader(text)
-    except Exception as e:  # noqa: BLE001 - only a suggestion
+        for m in JAPANESE.finditer(s):
+            out += s[pos : m.start()]
+            words = _title_words(m.group())
+            if not out.strip():
+                words = words[:1].upper() + words[1:]
+            out += _spaced(out, words) + words
+            pos = m.end()
+            after = s[pos : pos + 1]
+            if after and (after.isalnum() or after in "(["):
+                out += " "
+    except Exception as e:  # noqa: BLE001 - a name without a reading stays as it is
         log.info("no reading for %r: %s", text, e)
         return ""
+    out += s[pos:]
+    out = re.sub(r"\s+", " ", out)
+    out = re.sub(r"\s+([,.!?:;)\]])", r"\1", out)
+    out = re.sub(r"([(\[])\s+", r"\1", out)
+    # "Besuto ~Shiranai no?~": a pair of tildes wraps a subtitle.
+    out = re.sub(r"(\w)~(\S[^~]*~)", r"\1 ~\2", out).strip()
     return out if out != text else ""
+
+
+def is_japanese(album: Any, items: list[Any]) -> bool:
+    """Are an album's kanji Japanese, not Chinese? What its release says, else whether
+    any of its names has kana or a name only Japanese has (東方, 初音)."""
+    script, language = (str(album.get(f) or "").lower() for f in ("script", "language"))
+    if language == "jpn" or script in ("jpan", "hrkt", "hira", "kana"):
+        return True
+    if language in ("zho", "chi", "cmn", "yue", "kor") or script in (
+        "hans",
+        "hant",
+        "hani",
+        "kore",
+    ):
+        return False
+    pairs = [(album, "album"), (album, "albumartist")]
+    pairs += [(i, f) for i in items for f in ("title", "artist")]
+    names = [str(o.get(k) or "") for o, f in pairs for k in (f, f"{f}_original")]
+    return any(KANA.search(unicodedata.normalize("NFKC", n)) or _NAMES.search(n) for n in names)
 
 
 def known_romanizations(lib: Any) -> dict[str, str]:
@@ -571,6 +727,78 @@ def _album_plan(album: Any, items: list[Any], pair: tuple[Any, Any]) -> tuple[di
     return album_changes, item_changes
 
 
+def romanized_names(album: Any, items: list[Any]) -> dict[str, dict[str, str]]:
+    """The romanized names an album has now, by the name as written: what to put back
+    after a command that writes the source's names over them (mbsync)."""
+    out: dict[str, dict[str, str]] = {"names": {}, "artists": {}}
+    fields = [(album, "album", "names"), (album, "albumartist", "artists")]
+    for item in items:
+        fields += [(item, "title", "names"), (item, "artist", "artists")]
+    for obj, field, group in fields:
+        written, now = str(obj.get(f"{field}_original") or ""), str(obj.get(field) or "")
+        if written and now and written != now and not is_latin(written) and is_latin(now):
+            out[group][written] = now
+    return out if out["names"] or out["artists"] else {}
+
+
+def _fill_plan(
+    album: Any,
+    items: list[Any],
+    album_changes: dict,
+    item_changes: dict,
+    names: Callable[[str], str],
+    artists: Callable[[str], str],
+) -> int:
+    """Romanize what no source did, with ``names`` for album and track names and ``artists``
+    for artists (each returns "" when it has nothing). Returns how many names changed."""
+    filled = 0
+
+    def fill(obj: Any, changes: dict, field: str, artist: str = "") -> None:
+        nonlocal filled
+        current = str(changes.get(field, obj.get(field)) or "")
+        if not current or is_latin(current):
+            return
+        new = artists(current) if artist else names(current)
+        if not new or new == current:
+            return
+        changes.update(_artist_fields(artist, new) if artist else {field: new})
+        changes.setdefault(f"{field}_original", obj.get(f"{field}_original") or current)
+        filled += 1
+
+    fill(album, album_changes, "album")
+    fill(album, album_changes, "albumartist", "albumartist")
+    for item in items:
+        ch = item_changes.setdefault(item.id, {})
+        fill(item, ch, "title")
+        fill(item, ch, "artist", "artist")
+    return filled
+
+
+def _left(album: Any, items: list[Any], album_changes: dict, item_changes: dict) -> list[str]:
+    """The names still not in Latin letters once the planned changes are made."""
+    names = [album_changes.get(f, album.get(f)) for f in ("album", "albumartist")]
+    for item in items:
+        ch = item_changes.get(item.id) or {}
+        names += [ch.get(f, item.get(f)) for f in ("title", "artist")]
+    return list(dict.fromkeys(str(n) for n in names if n and not is_latin(str(n))))
+
+
+def _left_note(left: list[str]) -> str:
+    n = len(left)
+    if not n:
+        return "no names left to romanize"
+    return f'{n} name{"s" if n != 1 else ""} still not in Latin letters, like "{left[0]}"'
+
+
+def _changed_note(item_changes: dict) -> str:
+    """Which track names change, as a log line says it."""
+    titles = sum(1 for ch in item_changes.values() if "title" in ch)
+    artists = sum(1 for ch in item_changes.values() if "artist" in ch)
+    parts = [f"{titles} track title{'s' if titles != 1 else ''}"] if titles else []
+    parts += [f"{artists} track artist{'s' if artists != 1 else ''}"] if artists else []
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 def _resolve_artists(
     album: Any, items: list[Any], album_changes: dict, item_changes: dict, artists: Any
 ) -> None:
@@ -609,13 +837,17 @@ def register_jobs(jobs: JobQueue, settings: Any) -> None:
         lib = beets_ctx.lib()
         write, move = bool(ctx.params.get("write")), bool(ctx.params.get("move"))
         only_new = bool(ctx.params.get("only_new"))
+        dictionary = bool(ctx.params.get("dictionary"))
+        keep = ctx.params.get("keep") or {}
+        kept_names, kept_artists = keep.get("names") or {}, keep.get("artists") or {}
+        known = known_romanizations(lib) if dictionary else {}
         aliases = ctx.state.artist_aliases()
         root = Path(os.fsdecode(lib.directory))
         snap = Snapshot(ctx, "Romanize names")
         ids = ctx.params.get("album_ids")
         albums = [lib.get_album(int(i)) for i in ids] if ids else list(lib.albums())
         artists = ArtistRomanizer(ctx.state)
-        done = latin = unchanged = failed = 0
+        done = latin = unchanged = failed = read = unsure = 0
         old_dirs: set[Path] = set()
         images = ArtistImages(settings.artist_image_names)
         for album in albums:
@@ -633,15 +865,36 @@ def register_jobs(jobs: JobQueue, settings: Any) -> None:
             if typed:
                 album_changes, item_changes = _typed_plan(album, items, typed)
             else:
-                pair = None
+                pair, answered = None, True
                 if source.lower() in SUPPORTED and album.mb_albumid:
                     try:
                         pair = fetch_pair(source, album.mb_albumid)
                     except Exception as e:  # noqa: BLE001 - one album must not stop the job
                         failed += 1
+                        answered = False
                         ctx.log(f"{name}: {source} lookup failed ({type(e).__name__}: {e})")
                 album_changes, item_changes = _album_plan(album, items, pair) if pair else ({}, {})
-                _resolve_artists(album, items, album_changes, item_changes, artists)
+                plan = (album, items, album_changes, item_changes)
+                if keep:
+                    _fill_plan(
+                        *plan, lambda n: kept_names.get(n, ""), lambda n: kept_artists.get(n, "")
+                    )
+                _resolve_artists(*plan, artists)
+                # Not when the source didn't answer: it may have better names, and once
+                # they are all in Latin letters the album isn't looked up again.
+                if dictionary and answered:
+                    japanese = is_japanese(album, items)
+
+                    def read_name(n: str, japanese: bool = japanese) -> str:
+                        kana = KANA.search(unicodedata.normalize("NFKC", n))
+                        return reading(n) if japanese or kana else ""
+
+                    read += _fill_plan(*plan, read_name, lambda n: known.get(n, ""))
+                    if not japanese and any(
+                        JAPANESE.search(n) for n in _left(album, items, album_changes, item_changes)
+                    ):
+                        unsure += 1
+                        ctx.log(f"{name}: may be Chinese, so its kanji were not read")
             if "albumartist" in album_changes:
                 final = _final_albumartist(
                     album_changes["albumartist"],
@@ -665,10 +918,7 @@ def register_jobs(jobs: JobQueue, settings: Any) -> None:
                     ctx.log(f"{name}: the names typed are the ones it has")
                 else:
                     unchanged += 1
-                    ctx.log(
-                        f"{name}: no romanized names found (romanize it by hand: "
-                        "album page › More actions › Romanize by hand)"
-                    )
+                    ctx.log(f"{name}: nothing romanized; {_left_note(_left(album, items, {}, {}))}")
                 continue
             before = {i.id: i.filepath.parent.parent for i in items}
             if move:
@@ -676,16 +926,20 @@ def register_jobs(jobs: JobQueue, settings: Any) -> None:
                     images.remember(folder)
             for item in items:
                 old_dirs.update({item.filepath.parent, item.filepath.parent.parent})
+            left = _left(album, items, album_changes, item_changes)
             ctx.log(
                 f"{name} -> {album_changes.get('albumartist', album.albumartist)} - "
-                f"{album_changes.get('album', album.album)}"
+                f"{album_changes.get('album', album.album)}{_changed_note(item_changes)}"
+                + (f"; {_left_note(left)}" if left else "")
             )
             snap.capture_album(album, album_changes)
+            for item in items:
+                snap.capture(item, item_changes.get(item.id) or {})
+            snap.save(write, move)
             album.update(album_changes)
             album.store()
             for item in items:
                 ch = item_changes.get(item.id) or {}
-                snap.capture(item, ch)
                 item.load()
                 item.update(ch)
                 item.store()
@@ -694,7 +948,6 @@ def register_jobs(jobs: JobQueue, settings: Any) -> None:
                 if item.id in before:
                     images.moved(before[item.id], item.filepath.parent.parent)
             done += 1
-        snap.save(write, move)
         if move:
             images.restore(ctx.log)
             for d in prune_dirs(old_dirs, root, settings.artist_image_names):
@@ -703,4 +956,15 @@ def register_jobs(jobs: JobQueue, settings: Any) -> None:
             f"Romanized {done} album(s); {unchanged} still have names nobody has romanized, "
             f"{latin} were in Latin script already"
             + (f", {failed} lookup(s) failed" if failed else "")
+            + (f"; {read} name(s) read from the dictionary" if dictionary else "")
         )
+        if unsure:
+            ctx.log(
+                f"{unsure} album(s) have names in kanji that may be Chinese. If one is Japanese, "
+                "romanize it by hand (album page › More actions › Romanize by hand)."
+            )
+        if unchanged and not dictionary and not ctx.params.get("names"):
+            ctx.log(
+                "No source romanizes those names: run it again with dictionary readings, "
+                "or romanize an album by hand (album page › More actions › Romanize by hand)."
+            )

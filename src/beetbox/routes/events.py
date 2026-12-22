@@ -14,8 +14,6 @@ from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from .inbox import _version as inbox_version
-
 router = APIRouter()
 
 TICK = 1.0  # seconds between checks
@@ -30,7 +28,7 @@ def versions(app) -> dict[str, str]:
     watch = getattr(app.state, "source_watch", None)
     return {
         "jobs": state.jobs_version(),
-        "inbox": inbox_version(state.folders()),
+        "inbox": state.folders_version(),
         "downloads": watch.version if watch else "",
         "wanted": state.wanted_version(),
     }

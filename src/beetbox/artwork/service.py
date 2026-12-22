@@ -17,6 +17,7 @@ from beets.dbcore.query import MatchQuery, PathQuery
 
 from .. import beets_ctx
 from ..jobs import JobContext, JobQueue
+from ..release_covers import write_whole
 from ..settings import Settings
 from .sources import (
     SOURCES,
@@ -301,7 +302,9 @@ class Artwork:
         with Image.open(src) as im:
             im = im.convert("RGB")
             im.thumbnail((px, px))
-            im.save(out, "JPEG", quality=82)
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=82)
+        write_whole(out, buf.getvalue())
         return out
 
     def embedded_cover(self, album: Any) -> bytes | None:

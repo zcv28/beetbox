@@ -30,7 +30,7 @@ def _trim(log: str) -> tuple[str, bool]:
 def _list(request: Request, dismissed: bool, selected: int | None = None) -> dict:
     state = request.app.state.state
     return {
-        "jobs": state.jobs(limit=100, dismissed=dismissed),
+        "jobs": state.jobs(limit=100, dismissed=dismissed, undoable=True),
         "dismissed": dismissed,
         "hidden": 0 if dismissed else state.dismissed_jobs(),
         "selected": selected,

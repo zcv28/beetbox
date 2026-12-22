@@ -11,7 +11,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
 from ..importer import DUPLICATE_ACTIONS
-from ..inbox import AUDIO_EXT, STATUS_LABELS, folder_cover, is_within
+from ..inbox import AUDIO_EXT, STATUS_LABELS, deletable, folder_cover, is_within
 from ..web import flash, is_fragment, partial, redirect, render, toast, user
 
 router = APIRouter(prefix="/inbox")
@@ -42,6 +42,7 @@ def folders(app) -> list[dict]:
     for r in rows:
         r["incoming"] = r["path"] in flying and r["status"] not in (*BUSY, "imported")
         r["shown"] = "downloading" if r["incoming"] else r["status"]
+        r["deletable"] = deletable(r)
         asked = state.wanted(r["wanted_id"]) if r.get("wanted_id") else None
         r["cover"] = folder_cover(r, asked)
     return rows
@@ -52,10 +53,6 @@ def _summary(rows: list[dict]) -> dict:
     for r in rows:
         out[r["shown"]] = out.get(r["shown"], 0) + 1
     return out
-
-
-def _deletable(row: dict) -> bool:
-    return row["status"] not in BUSY and (row["status"] == "imported" or bool(row["library"]))
 
 
 def _queue(rows: list[dict], current: str) -> dict:
@@ -84,7 +81,7 @@ def _version(rows: list[dict]) -> str:
 
 def _filter(rows: list[dict], status: str) -> list[dict]:
     if status == "inlib":
-        return [r for r in rows if _deletable(r)]
+        return [r for r in rows if r["deletable"]]
     return [r for r in rows if not status or r["shown"] == status]
 
 
@@ -97,7 +94,7 @@ def inbox_page(request: Request, status: str = ""):
         nav="inbox",
         folders=_filter(rows, status),
         summary=_summary(rows),
-        imported=sum(1 for r in rows if _deletable(r)),
+        imported=sum(1 for r in rows if r["deletable"]),
         to_review=_queue(rows, ""),
         labels=STATUS_LABELS,
         status=status,
@@ -164,6 +161,7 @@ def folder_page(request: Request, f: str):
         "inbox/folder.html",
         nav="inbox",
         folder=row,
+        deletable=deletable(row),
         queue=_queue(folders(request.app), f),
         labels=STATUS_LABELS,
         busy=row["status"] in BUSY,

@@ -439,10 +439,10 @@ def register_jobs(jobs: JobQueue, image_names: list[str] | None = None) -> None:
             for item in album.items():
                 old_dirs.update({item.filepath.parent, item.filepath.parent.parent})
             snap.capture_album(album, changes)
+            snap.save(write, move)
             album.update(changes)
             album.try_sync(write=write, move=move)
             done += 1
-        snap.save(write, move)
         if move:
             for d in prune_dirs(old_dirs, root, image_names or []):
                 ctx.log(f"removed empty folder {d}")
@@ -490,6 +490,7 @@ def register_jobs(jobs: JobQueue, image_names: list[str] | None = None) -> None:
                 if move:
                     images.remember(before[item.id])
             snap.capture_album(album, changes)
+            snap.save(write, move)
             album.update(changes)
             album.try_sync(write=write, move=move)
             for item in album.items():
@@ -514,6 +515,7 @@ def register_jobs(jobs: JobQueue, image_names: list[str] | None = None) -> None:
                 if not item.album_id:
                     old_dirs.update({item.filepath.parent, item.filepath.parent.parent})
                 snap.capture(item, changes)
+                snap.save(write, move)
                 item.update(changes)
                 item.try_sync(write=write, move=move)
                 n_items += 1

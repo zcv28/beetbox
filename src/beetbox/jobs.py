@@ -10,8 +10,10 @@ import.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import queue
+import sqlite3
 import threading
 import time
 import traceback
@@ -77,6 +79,7 @@ Handler = Callable[[JobContext], None]
 
 
 LANES = ("main", "net")
+RETRY_SAVE = 30  # seconds between tries to write a result the database refused
 
 
 class JobQueue:
@@ -88,6 +91,8 @@ class JobQueue:
         self._threads: dict[str, threading.Thread] = {}
         self._running: dict[str, int] = {}
         self.on_finish: list[Callable[[dict[str, Any]], None]] = []
+        # Results that could not be written (a full disk): tried again until they are.
+        self._unsaved: dict[int, dict[str, Any]] = {}
 
     def register(self, kind: str, lane: str = "main") -> Callable[[Handler], Handler]:
         if lane not in LANES:
@@ -129,6 +134,10 @@ class JobQueue:
             self._threads[lane] = t
             t.start()
 
+    def alive(self) -> bool:
+        """False when a worker that was started has stopped: its jobs would wait for ever."""
+        return all(t.is_alive() for t in self._threads.values())
+
     def stop(self) -> None:
         for q in self._qs.values():
             q.put(None)
@@ -148,10 +157,36 @@ class JobQueue:
     def _loop(self, lane: str) -> None:
         q = self._qs[lane]
         while True:
-            job_id = q.get()
+            try:
+                job_id = q.get(timeout=RETRY_SAVE if self._unsaved else None)
+            except queue.Empty:
+                self._save_results()
+                continue
             if job_id is None:
                 return
-            self._run(job_id)
+            self._save_results()
+            try:
+                self._run(job_id)
+            except Exception as e:  # noqa: BLE001 - one job must not stop the ones after it
+                log.exception("job %s could not run", job_id)
+                self._running.pop(lane, None)
+                self._finish(job_id, "failed", f"{type(e).__name__}: {e}")
+
+    def _finish(self, job_id: int, status: str, error: str | None) -> None:
+        result = {"status": status, "error": error, "finished_at": time.time()}
+        try:
+            self.state.set_job(job_id, **result)
+        except sqlite3.Error:
+            log.exception("could not save how job %s ended, trying again later", job_id)
+            self._unsaved[job_id] = result
+
+    def _save_results(self) -> None:
+        for job_id, result in list(self._unsaved.items()):
+            try:
+                self.state.set_job(job_id, **result)
+            except sqlite3.Error:
+                return
+            self._unsaved.pop(job_id, None)
 
     def _run(self, job_id: int) -> None:
         job = self.state.job(job_id)
@@ -168,24 +203,30 @@ class JobQueue:
         status, error = "done", None
         try:
             handler(ctx)
-        except Exception as e:  # noqa: BLE001 - report every failure to the UI
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - report every failure to the UI
             status, error = "failed", f"{type(e).__name__}: {e}"
-            ctx.log(traceback.format_exc())
             log.exception("job %s failed", job_id)
+            with contextlib.suppress(sqlite3.Error):
+                ctx.log(traceback.format_exc())
         finally:
             beets_logger.removeHandler(log_handler)
-            ctx.flush()
+            try:
+                ctx.flush()
+            except sqlite3.Error:
+                log.exception("could not save the end of job %s's log", job_id)
             self._running.pop(lane, None)
             if status == "done" and ctx.note:
                 error = ctx.note
-            self.state.set_job(job_id, status=status, error=error, finished_at=time.time())
-            done = self.state.job(job_id)
+            self._finish(job_id, status, error)
             for cb in self.on_finish:
                 try:
-                    cb(done)  # type: ignore[arg-type]
+                    cb(self.state.job(job_id))  # type: ignore[arg-type]
                 except Exception:  # noqa: BLE001
                     log.exception("on_finish callback failed")
-            self.state.prune_jobs()
+            try:
+                self.state.prune_jobs()
+            except sqlite3.Error:
+                log.exception("could not tidy old jobs")
 
     def cancel(self, job_id: int) -> bool:
         job = self.state.job(job_id)

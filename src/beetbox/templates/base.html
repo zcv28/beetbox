@@ -67,8 +67,8 @@
         {% if st %}<p class="page-description">{{ st }}</p>{% endif %}
       </header>
       {% endblock %}
-      {% for f in flashes %}{% call alert(f[0]) %}{{ f[1] }}{% if f|length > 2 and f[2] %}
-        <form class="inline" method="post" action="{{ f[2].url }}">{% for k, v in f[2].vals.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<button class="btn" data-variant="link" data-size="sm">Undo</button></form>{% endif %}{% endcall %}{% endfor %}
+      {% macro undo_form(undo) %}<form class="inline" method="post" action="{{ undo.url }}">{% for k, v in undo.vals.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<button class="btn" data-variant="outline" data-size="xs">Undo</button></form>{% endmacro %}
+      {% for f in flashes %}{% call alert(f[0], action=undo_form(f[2]) if f|length > 2 and f[2] else None) %}{{ f[1] }}{% endcall %}{% endfor %}
       {% block content %}{% endblock %}
     </main>
   </div>

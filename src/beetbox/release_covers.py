@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
+import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -73,6 +75,19 @@ def kind(data: bytes) -> str | None:
     return next((t for magic, t in TYPES.items() if data.startswith(magic)), None)
 
 
+def write_whole(path: Path, data: bytes) -> None:
+    """Write a file so that it only ever exists complete: another request may be about to
+    send it, and a restart may cut the write short."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".partial-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 class ImageCache:
     """Small images kept on disk by key; a key without an image is remembered for a week."""
 
@@ -129,7 +144,7 @@ class ImageCache:
             if r.status_code in (200, 404):
                 miss.touch()
             return None
-        f.write_bytes(data)
+        write_whole(f, data)
         miss.unlink(missing_ok=True)
         return f, t
 

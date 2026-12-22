@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Form, Request
 
-from ..auth import AuthError, authenticate
+from ..auth import PEER, AuthError, attempt_keys, authenticate
 from ..web import redirect, render
 
 router = APIRouter()
@@ -31,9 +31,11 @@ def login(
 ):
     s = request.app.state.settings
     limiter = request.app.state.limiter
-    key = request.client.host if request.client else "?"
+    peer = request.scope.get(PEER) or (request.client.host if request.client else None)
+    forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
+    keys = attempt_keys(request.app.state.trusted_proxies, peer, forwarded)
     error = None
-    if limiter.blocked(key):
+    if any(limiter.blocked(key, limit) for key, limit in keys):
         error = "Too many failed attempts, try again in a few minutes."
     else:
         try:
@@ -41,11 +43,12 @@ def login(
         except AuthError as e:
             who, error = None, str(e)
         if who:
-            limiter.reset(key)
+            limiter.reset(keys[0][0])
             request.session.clear()
             request.session["user"] = who
             return redirect(_safe_next(next))
-        limiter.fail(key)
+        for key, _ in keys:
+            limiter.fail(key)
         error = error or "Invalid credentials."
     return render(
         request,
