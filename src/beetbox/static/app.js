@@ -35,6 +35,8 @@ const svg = (name, cls) => `<svg class="${cls}" xmlns="http://www.w3.org/2000/sv
   const arm = (t) => {
     if (t.dataset.armed) return;
     t.dataset.armed = "1";
+    t.classList.add("arriving");
+    t.addEventListener("animationend", () => t.classList.remove("arriving"), { once: true });
     if (t.hasAttribute("data-sticky")) return;
     const wait = Number(t.dataset.timeout || 4000);
     let timer = setTimeout(() => dismiss(t), wait);
@@ -272,7 +274,7 @@ document.addEventListener("keydown", (e) => {
     form.reviewIdx = Math.max(0, Math.min(rows.length - 1, i));
     rows.forEach((r, n) => r.classList.toggle("kfocus", n === form.reviewIdx));
     rows[form.reviewIdx].querySelector('input[type="radio"]').focus({ preventScroll: true });
-    rows[form.reviewIdx].scrollIntoView({ block: "nearest", behavior: "smooth" });
+    rows[form.reviewIdx].scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
   const cur = rows[idx];
   const task = cur ? cur.closest("section.task") : form.querySelector("section.task");
@@ -479,6 +481,8 @@ document.addEventListener("load", (e) => {
   // One that came at once (cached) just shows: lists that refresh must not blink.
   img.dataset.img = performance.now() - (imgSince.get(img) || 0) > 100 ? "loaded" : "ready";
 }, true);
+// Faded in once: a tile hidden and shown again by a filter must not fade again.
+document.addEventListener("animationend", (e) => { if (e.animationName === "img-in") e.target.dataset.img = "ready"; });
 document.addEventListener("error", (e) => { if (e.target.tagName === "IMG") imgFailed(e.target); }, true);
 
 // ------------------------------------------------------- tabs that overflow
@@ -490,6 +494,15 @@ const tabOverflow = (list) => {
   list.dataset.overflow = max <= 1 ? "" : x < 2 ? "end" : x >= max - 2 ? "start" : "both";
 };
 window.addEventListener("resize", () => document.querySelectorAll(".tab-list").forEach(tabOverflow));
+
+// ------------------------------------------------------- endless animations
+// Spinners and moving bars all run on the page's clock, so one that a refresh replaces
+// carries on from where the old one was instead of starting over.
+const ENDLESS = ["spinner-rotate", "progress-indeterminate"];
+const keepTime = (root) => {
+  if (!root.getAnimations) return;
+  for (const a of root.getAnimations({ subtree: true })) if (ENDLESS.includes(a.animationName)) a.startTime = 0;
+};
 
 // ----------------------------------------------------------- per-page setup
 const initReview = (form) => {
@@ -619,6 +632,7 @@ const init = (root) => {
   if (field && window.matchMedia("(pointer: fine)").matches) field.focus({ preventScroll: true });
 
   initImages(root);
+  keepTime(root);
   for (const form of within(root, "#import-form")) initReview(form);
   for (const grid of within(root, "#artist-grid")) initArtists(grid);
   // An artist's Back link returns to the list as it was left: its filter and letter.

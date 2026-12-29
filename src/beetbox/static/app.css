@@ -55,7 +55,10 @@
   fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
   img { max-width: 100%; }
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+    /* Once, not endlessly: a spinner looping every 0.01 ms would flicker. The page bar has its own calm pulse. */
+    *, :not(.page-progress)::before, *::after {
+      animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important;
+    }
   }
 }
 
@@ -314,7 +317,9 @@
   .player audio { width: 100%; height: 2.25rem; }
 
   /* -------------------------------------------------------------- toasts */
-  .toast:not([popover]) { opacity: 1; transform: none; animation: toast-in 200ms ease; }
+  .toast:not([popover]) { opacity: 1; transform: none; }
+  /* Only while it arrives (app.js): a page change moves the toasts, which would play it again. */
+  .toast.arriving { animation: toast-in 200ms ease; }
   .toast.leaving { opacity: 0; transform: translateY(0.5rem); }
   .toast { min-width: min(20rem, calc(100vw - 2rem)); }
   .toast-icon { width: 1rem; height: 1rem; }
@@ -355,6 +360,14 @@
 /* The browser caps a dialog's height; the mobile sheet runs the full height of the screen. */
 @layer app {
   .sidebar-mobile { max-height: none; height: 100dvh; }
+  .sidebar-mobile:not([open]) { display: none; }
+  /* Closing, a dialog stays on top with its backdrop until it has faded (overlay). */
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.dialog { transition: opacity 200ms ease, transform 200ms ease, display 200ms allow-discrete, overlay 200ms allow-discrete; }
+    .sidebar-mobile { transition: opacity 200ms ease, translate 200ms ease, display 200ms allow-discrete, overlay 200ms allow-discrete; }
+    dialog.dialog::backdrop { transition: all 200ms ease, display 200ms allow-discrete, overlay 200ms allow-discrete; }
+    .sidebar-mobile::backdrop { transition: opacity 200ms ease, display 200ms allow-discrete, overlay 200ms allow-discrete; }
+  }
 }
 
 /* ===================================================== review flow and safety */
@@ -565,12 +578,16 @@
 
 /* ============================================================ page changes */
 /* Links swap the page in place; the change is a short fade of the content.
-   The sidebar keeps still (it is the same on both pages). */
+   What is the same on both pages keeps still: the sidebar, the phone's top bar, the
+   toasts and the player. */
 @layer app {
   .app-sidebar { view-transition-name: sidebar; }
+  .mobile-bar { view-transition-name: mobile-bar; }
+  .toast-container { view-transition-name: toasts; }
+  .player { view-transition-name: player; }
   ::view-transition-old(root) { animation: 90ms cubic-bezier(0.4, 0, 1, 1) both page-out; }
   ::view-transition-new(root) { animation: 180ms cubic-bezier(0.16, 1, 0.3, 1) both page-in; }
-  ::view-transition-group(sidebar) { animation: none; }
+  ::view-transition-group(*) { animation: none; }
   @keyframes page-out { to { opacity: 0; } }
   @keyframes page-in { from { opacity: 0; transform: translateY(4px); } }
   @media (prefers-reduced-motion: reduce) {
