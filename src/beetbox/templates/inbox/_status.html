@@ -1,0 +1,1 @@
+{{ folders|length }} folder{{ 's' if folders|length != 1 }}{% if status %} shown{% endif %}{% if to_review.total %} · {{ to_review.total }} to review{% endif %}

@@ -1,6 +1,6 @@
 {% from "partials/macros.html" import cover, empty, icon, match, status as state %}
-{# Reloads when the inbox changes (live updates, or every 60s); the server answers 204 when nothing changed, and nothing reloads while focus is inside. #}
-<div id="inbox-table" hx-get="/inbox/table?status={{ status }}&v={{ table_version }}" hx-trigger="refresh[!this.matches(':focus-within')], every 60s [!document.hidden && !this.matches(':focus-within')]" hx-swap="outerHTML" data-refresh="inbox downloads">
+{# Reloads when the inbox changes (live updates, or every 60s); the server answers 204 when nothing changed, and nothing reloads while focus is inside or a dialog is open. #}
+<div id="inbox-table" hx-get="/inbox/table?status={{ status }}&v={{ table_version }}" hx-trigger="refresh[!document.querySelector('#inbox-bar:focus-within, #inbox-table:focus-within, dialog:modal')], every 60s [!document.hidden && !document.querySelector('#inbox-bar:focus-within, #inbox-table:focus-within, dialog:modal')]" hx-swap="outerHTML" data-refresh="inbox downloads">
 {% if folders %}
 <div class="table-container">
 <table class="table inbox-table">
@@ -44,3 +44,7 @@
 {% call empty() %}{% if status %}No folders with this status. <a href="/inbox">Show all folders</a>{% else %}The inbox is empty. Album folders you drop into it, and music you get, show up here to review.{% endif %}{% endcall %}
 {% endif %}
 </div>
+{% if oob %}
+{% include "inbox/_bar.html" %}
+<p hx-swap-oob="innerHTML:.page-description">{% include "inbox/_status.html" %}</p>
+{% endif %}

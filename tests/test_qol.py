@@ -368,6 +368,11 @@ def test_inbox_table_answers_204_when_unchanged(app, client, env):
     run_jobs(app)
     changed = client.get(f"/inbox/table?v={version}")
     assert changed.status_code == 200 and 'id="inbox-table"' in changed.text
+    # The counts, buttons and header line above the table come along, up to date.
+    assert "Look up 1 new folder" in page and "hx-swap-oob" not in page
+    assert 'id="inbox-bar" hx-swap-oob="true"' in changed.text
+    assert "Review 1 folder" in changed.text and "Look up 1 new folder" not in changed.text
+    assert "1 folder · 1 to review</p>" in changed.text
 
 
 def test_console_interrupt_only_while_running(client):

@@ -85,6 +85,20 @@ def _filter(rows: list[dict], status: str) -> list[dict]:
     return [r for r in rows if not status or r["shown"] == status]
 
 
+def _listing(request: Request, rows: list[dict], status: str) -> dict:
+    """What the inbox list shows: the table, and the counts and buttons above it."""
+    return {
+        "folders": _filter(rows, status),
+        "summary": _summary(rows),
+        "imported": sum(1 for r in rows if r["deletable"]),
+        "to_review": _queue(rows, ""),
+        "labels": STATUS_LABELS,
+        "status": status,
+        "table_version": _version(rows),
+        "settings": request.app.state.settings,
+    }
+
+
 @router.get("")
 def inbox_page(request: Request, status: str = ""):
     rows = folders(request.app)
@@ -92,31 +106,21 @@ def inbox_page(request: Request, status: str = ""):
         request,
         "inbox/index.html",
         nav="inbox",
-        folders=_filter(rows, status),
-        summary=_summary(rows),
-        imported=sum(1 for r in rows if r["deletable"]),
-        to_review=_queue(rows, ""),
-        labels=STATUS_LABELS,
-        status=status,
-        table_version=_version(rows),
-        settings=request.app.state.settings,
+        **_listing(request, rows, status),
     )
 
 
 @router.get("/table")
 def inbox_table(request: Request, status: str = "", v: str = ""):
     rows = folders(request.app)
-    version = _version(rows)
-    if v == version:
+    if v == _version(rows):
         # Nothing changed: htmx leaves the table (and the focus in it) alone.
         return Response(status_code=204)
     return partial(
         request,
         "inbox/_table.html",
-        folders=_filter(rows, status),
-        labels=STATUS_LABELS,
-        status=status,
-        table_version=version,
+        oob=True,
+        **_listing(request, rows, status),
     )
 
 
