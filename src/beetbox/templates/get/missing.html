@@ -36,6 +36,7 @@
   </select>
   <noscript><button class="btn" data-variant="outline" data-size="sm">Apply</button></noscript>
   <span class="spacer"></span>
+  {% if get_enabled and missing %}<button class="btn" type="button" data-variant="outline" data-size="sm" hx-get="/get/everything" hx-vals="{{ {'kinds': picked|list, 'back': here}|tojson|forceescape }}" hx-target="body" hx-swap="beforeend" hx-disabled-elt="this">Get everything</button>{% endif %}
   <button class="btn" data-size="sm" {% if looked %}data-variant="outline"{% endif %} form="refresh-all" {% if busy %}disabled{% endif %}>{{ 'Look up all artists' if not looked else 'Refresh all' }}</button>
 </form>
 <form id="refresh-all" method="post" action="/get/missing/refresh"></form>

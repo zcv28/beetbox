@@ -186,16 +186,23 @@ def from_gap(state: State, row: dict[str, Any], rel: dict[str, Any]) -> tuple[in
     if old and old["status"] in OPEN and old["status"] != "failed":
         return old["id"], False
     # The same album asked for already, from another catalogue or under the other name.
-    artists = {discography.norm(row["artist"]), discography.norm(row.get("artist_original") or "")}
-    albums = {discography.norm(rel["title"]), discography.norm(rel.get("original") or "")}
+    artists = _names(row["artist"], row.get("artist_original"))
+    albums = _names(rel["title"], rel.get("original"))
     for w in state.wanted_list(tuple(s for s in OPEN if s != "failed")):
         if w["kind"] != "missing":
             continue
-        theirs = {discography.norm(w["artist"]), discography.norm(w["artist_original"] or "")}
-        named = {discography.norm(w["album"]), discography.norm(w["album_original"] or "")}
-        if (artists & theirs) - {""} and (albums & named) - {""}:
+        theirs = _names(w["artist"], w["artist_original"])
+        if artists & theirs and albums & _names(w["album"], w["album_original"]):
             return w["id"], False
-    wid = state.add_wanted(
+    return _ask(state, row, rel), True
+
+
+def _names(*names: str | None) -> set[str]:
+    return {discography.norm(n or "") for n in names} - {""}
+
+
+def _ask(state: State, row: dict[str, Any], rel: dict[str, Any]) -> int:
+    return state.add_wanted(
         kind="missing",
         artist=row["artist"],
         artist_original=row.get("artist_original") or "",
@@ -206,7 +213,41 @@ def from_gap(state: State, row: dict[str, Any], rel: dict[str, Any]) -> tuple[in
         release_id=rel["id"],
         lookup_id=rel["id"] if row["source"] in discography.VOCADB else "",
     )
-    return wid, True
+
+
+def left_to_get(
+    lib: Any, state: State, kinds: tuple[str, ...]
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Every missing release of ``kinds`` by the library's artists that isn't asked for
+    yet, as (artist row, release), albums first. One that two catalogues list, or two
+    artists share, is there once; one it couldn't get stays with its old request."""
+    ids: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str]] = set()
+    for w in state.wanted_list(OPEN):
+        if w["kind"] == "missing":
+            ids.add((w["source"], w["release_id"]))
+            albums = _names(w["album"], w["album_original"])
+            seen |= {(a, b) for a in _names(w["artist"], w["artist_original"]) for b in albums}
+    rows = discography.gaps(lib, state, kinds)
+    out = []
+    for kind in (k for k in discography.KINDS if k in kinds):
+        for row in rows:
+            artists = _names(row["artist"], row["artist_original"])
+            for rel in row["missing"]:
+                if rel["kind"] != kind:
+                    continue
+                names = {(a, b) for a in artists for b in _names(rel["title"], rel["original"])}
+                if (row["source"], rel["id"]) in ids or names & seen:
+                    continue
+                ids.add((row["source"], rel["id"]))
+                seen |= names
+                out.append((row, rel))
+    return out
+
+
+def get_everything(lib: Any, state: State, kinds: tuple[str, ...]) -> list[int]:
+    """Ask for all of ``left_to_get``. Returns the new requests' ids."""
+    return [_ask(state, row, rel) for row, rel in left_to_get(lib, state, kinds)]
 
 
 LOSSLESS = {"flac", "alac", "wav", "aiff", "ape", "wavpack", "dsf"}

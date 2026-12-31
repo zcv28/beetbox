@@ -9,10 +9,10 @@ from __future__ import annotations
 from collections import Counter
 from urllib.parse import parse_qs, urlsplit
 
-from fastapi import APIRouter, Form, Query, Request
+from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
-from .. import beets_ctx, discography, discover
+from .. import acquire, beets_ctx, discography, discover
 from ..sources import ASKS, asks, coming
 from ..web import HERE, flash, is_fragment, partial, redirect, render, toast, user
 
@@ -218,6 +218,34 @@ def gaps_page(
         busy=_gaps_busy(request),
         wanted=_wanted_releases(request),
         get_enabled=getattr(request.app.state, "acquirer", None) is not None,
+    )
+
+
+@router.get("/everything")
+def everything(
+    request: Request,
+    kinds: list[str] = Query(default=[]),
+    chosen: bool = False,
+    back: str = "/get/missing",
+):
+    """The Get everything dialog: which types, and how many releases that asks for. Its
+    ticks (``chosen``) load it again for the new total."""
+    if getattr(request.app.state, "acquirer", None) is None:
+        raise HTTPException(404, "Get needs a download source")
+    lib, state = beets_ctx.lib(), request.app.state.state
+    picked = tuple(k for k in discography.KINDS if k in kinds)
+    if not picked and not chosen:
+        picked = discography.DEFAULT_KINDS
+    left = acquire.left_to_get(lib, state, picked) if picked else []
+    return partial(
+        request,
+        "get/_everything.html",
+        counts={k: len(acquire.left_to_get(lib, state, (k,))) for k in discography.KINDS},
+        picked=picked,
+        total=len(left),
+        by=len({discography.norm(row["artist"]) for row, _ in left}),
+        unlooked=sum(1 for r in discography.gaps(lib, state) if not r["looked_up"]),
+        back=back,
     )
 
 

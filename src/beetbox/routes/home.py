@@ -21,8 +21,7 @@ from .inbox import folders as inbox_folders
 router = APIRouter()
 
 RECENT_FAILURES = 86400  # failed jobs show for a day
-SHOWN = 5  # rows of a list on Home; its own page has them all
-NAMED = 2  # releases named in a row that stands for several
+SHOWN = 3  # rows of a list on Home; its own page has them all
 
 # A row for one stopped release, and a row for several that ask the same.
 _ONE = {
@@ -48,10 +47,7 @@ def _stopped(ask: str, items: list[dict]) -> dict:
         return {
             "tone": it["tone"],
             "title": _MANY[ask].format(len(items)),
-            "names": [i["title"] for i in items[:NAMED]],
-            "more": max(0, len(items) - NAMED),
             "href": f"/get/coming#ask-{ask}",
-            "action": "Open",
         }
     request = it["kind"] == "request"
     return {
@@ -59,7 +55,6 @@ def _stopped(ask: str, items: list[dict]) -> dict:
         "title": _ONE[ask].format(it["title"]),
         "detail": it["reason"],
         "href": f"/wanted/{it['w']['id']}" if request else f"/get/coming#c-{it['key']}",
-        "action": "Open",
         "name": it["title"],
     }
 
@@ -84,7 +79,6 @@ def _now(app) -> dict:
                 if not reachable
                 else f"{label} isn't connected.",
                 "href": "/get/coming",
-                "action": "Open",
             }
         )
     if queue["total"]:
@@ -92,11 +86,9 @@ def _now(app) -> dict:
             {
                 "tone": "warning",
                 "title": f"{queue['total']} folder{'s' if queue['total'] != 1 else ''} to review",
-                "detail": "Looked up and waiting for your decision",
                 "href": f"/inbox/folder?f={quote(queue['next'], safe='')}"
                 if queue["next"]
                 else "/inbox",
-                "action": "Review",
                 "path": queue["next"],
             }
         )
@@ -108,7 +100,6 @@ def _now(app) -> dict:
                 "title": f"{unlooked} folder{'s' if unlooked != 1 else ''} not looked up",
                 "detail": "Look them up to review them",
                 "href": "/inbox?status=new",
-                "action": "Open",
             }
         )
     # Requests and downloads that stopped for you: the same ones as Coming in.
@@ -124,7 +115,6 @@ def _now(app) -> dict:
                 "title": f"{len(fresh)} new release{'s' if len(fresh) != 1 else ''} to decide on",
                 "detail": f"From {', '.join(names[:3])}{' and others' if len(names) > 3 else ''}",
                 "href": "/get/following",
-                "action": "Open",
             }
         )
     since = time.time() - RECENT_FAILURES
@@ -141,7 +131,6 @@ def _now(app) -> dict:
                 "title": f"Job failed: {j['title']}",
                 "detail": (j["error"] or "")[:140],
                 "href": f"/jobs/{j['id']}",
-                "action": "Open",
                 "dismiss": f"/jobs/{j['id']}/dismiss",
             }
         )
@@ -150,10 +139,7 @@ def _now(app) -> dict:
             {
                 "tone": "destructive",
                 "title": f"{len(broken)} jobs failed",
-                "names": [j["title"] for j in broken[:NAMED]],
-                "more": max(0, len(broken) - NAMED),
                 "href": "/jobs",
-                "action": "Open",
             }
         )
     on_way = [it for it in items if it["group"] not in ("needs", "looking")]
@@ -205,16 +191,9 @@ def _care(lib, state) -> list[dict]:
     return [{"label": a, "count": b, "unit": c, "href": d} for a, b, c, d in rows]
 
 
-def _missing(lib, state, wanted) -> dict:
+def _missing(lib, state) -> dict:
     rows = [r for r in discography.gaps(lib, state) if r["looked_up"]]
     with_gaps = sorted((r for r in rows if r["missing"]), key=lambda r: -len(r["missing"]))
-    open_ids = {
-        (w["source"], w["release_id"])
-        for w in wanted
-        if w["kind"] == "missing" and w["status"] not in ("cancelled", "failed")
-    }
-    for r in with_gaps:
-        r["gettable"] = sum(1 for rel in r["missing"] if (r["source"], rel["id"]) not in open_ids)
     # An artist two catalogues know is one row here, the one with more missing.
     top: dict[str, dict] = {}
     for r in with_gaps:
@@ -239,7 +218,7 @@ def home(request: Request):
         "home.html",
         nav="home",
         **_now(app),
-        missing=_missing(lib, state, state.wanted_list()),
+        missing=_missing(lib, state),
         care=_care(lib, state),
         recent=recent,
         stats=libsvc.stats(),

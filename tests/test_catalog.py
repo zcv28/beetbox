@@ -512,7 +512,7 @@ def test_getting_many_can_be_undone(web, app):
     state = app.state.state
     ids = [w["id"] for w in state.wanted_list()]
     assert len(ids) == 4 and 'action="/wanted/undo"' in page and ">Undo</button>" in page
-    assert f'value="{",".join(map(str, ids))}"' in page
+    assert f'value="{ids[0]}-{ids[-1]}"' in page
     state.update_wanted(ids[0], status="searching")
     page = web.post("/wanted/undo", data={"ids": ",".join(map(str, ids))}).text
     assert [w["id"] for w in state.wanted_list()] == [ids[0]]

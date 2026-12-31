@@ -684,7 +684,15 @@ const initArtists = (grid) => {
   update();
 };
 
+// A dialog the server sends (data-open) opens as it arrives, and goes once closed.
+const openDialog = (dialog) => {
+  dialog.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) dialog.close(); });
+  dialog.addEventListener("close", () => setTimeout(() => dialog.remove(), 250)); // after its fade
+  dialog.showModal();
+};
+
 const init = (root) => {
+  within(root, "dialog[data-open]:not([open])").forEach(openDialog);
   // Fields marked data-autofocus take focus only with a mouse or trackpad: on a phone
   // it would pop the keyboard up over the page.
   const field = within(root, "[data-autofocus]")[0];

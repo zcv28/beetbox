@@ -8,23 +8,15 @@
 
   <div class="home-col">
     <section aria-labelledby="h-missing">
-      <h2 id="h-missing">Missing from your library</h2>
+      <div class="section-head">
+        <h2 id="h-missing">Missing from your library</h2>
+        {% if get_enabled and missing.releases %}<button class="btn" type="button" data-variant="outline" data-size="sm" hx-get="/get/everything" hx-vals="{{ {'back': '/'}|tojson|forceescape }}" hx-target="body" hx-swap="beforeend" hx-disabled-elt="this">Get everything</button>{% endif %}
+      </div>
       {% if missing.releases %}
-      <p class="hint">{{ missing.releases }} release{{ 's' if missing.releases != 1 }} by {{ missing.artists }} artist{{ 's' if missing.artists != 1 }}, from their discographies.</p>
+      <p class="hint">{{ missing.releases|plural('release') }} by {{ missing.artists|plural('artist') }}.</p>
       <ul class="rows">
         {% for r in missing.top %}
-        <li class="row">
-          <div class="row-main">
-            <a class="strong" href="/library/artist?name={{ r.artist|q }}"{{ r.artist|lang }}>{{ r.artist }}</a>
-            <p class="hint">{{ r.missing|length }} missing · {{ r.owned|length }} owned</p>
-          </div>
-          {% if get_enabled and r.gettable %}
-          <form class="inline" method="post" action="/wanted/artist" data-confirm-kind="default" data-confirm="Get {{ r.gettable }} release{{ 's' if r.gettable != 1 }} by {{ r.artist }}? Each one is searched, downloaded and imported; anything it isn't sure of waits for you." data-confirm-button="Get {{ r.gettable }}">
-            <input type="hidden" name="source" value="{{ r.source }}"><input type="hidden" name="artist_id" value="{{ r.artist_id }}"><input type="hidden" name="back" value="/">
-            <button class="btn" data-variant="outline" data-size="sm" title="Search, download and import them for you, two at a time">Get {{ r.gettable }}</button>
-          </form>
-          {% endif %}
-        </li>
+        <li class="row"><a class="row-link" href="/library/artist?name={{ r.artist|q }}"><span class="row-title"{{ r.artist|lang }}>{{ r.artist }}</span><span class="row-end"><span class="mono">{{ r.missing|length }}</span> <span class="hint">missing</span></span></a></li>
         {% endfor %}
       </ul>
       <p class="more-link"><a href="/get/missing">Everything missing{{ icon('arrow-right') }}</a></p>
@@ -42,7 +34,7 @@
       {% if care %}
       <ul class="rows">
         {% for c in care %}
-        <li class="row"><a class="row-main row-link" href="{{ c.href }}"><span>{{ c.label }}</span><span><span class="mono">{{ c.count }}</span> <span class="hint">{{ c.unit }}</span></span></a></li>
+        <li class="row"><a class="row-link" href="{{ c.href }}"><span class="row-title">{{ c.label }}</span><span class="row-end"><span class="mono">{{ c.count }}</span> <span class="hint">{{ c.unit }}</span></span></a></li>
         {% endfor %}
       </ul>
       {% else %}

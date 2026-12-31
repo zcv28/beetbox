@@ -43,8 +43,30 @@ def _got_many(request: Request, made: list[int], text: str, none: str) -> None:
     if not made:
         flash(request, none, "ok")
         return
-    undo = {"url": "/wanted/undo", "vals": {"ids": ",".join(str(i) for i in made)}}
+    undo = {"url": "/wanted/undo", "vals": {"ids": _spans(made)}}
     flash(request, text + " Follow them under Coming in; two searches run at a time.", "ok", undo)
+
+
+def _spans(ids: list[int]) -> str:
+    """Ids as "3-90,95": the message travels in a cookie, which hundreds of ids would
+    overflow."""
+    spans: list[list[int]] = []
+    for i in sorted(ids):
+        if spans and i == spans[-1][1] + 1:
+            spans[-1][1] = i
+        else:
+            spans.append([i, i])
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in spans)
+
+
+def _in_spans(text: str, ids: list[int]) -> list[int]:
+    """The ``ids`` that _spans() text names."""
+    spans = []
+    for part in text.split(","):
+        a, _, b = part.strip().partition("-")
+        if a.isdecimal() and (not b or b.isdecimal()):
+            spans.append((int(a), int(b or a)))
+    return [i for i in ids if any(a <= i <= b for a, b in spans)]
 
 
 def _new(results: list[tuple[int, bool]]) -> list[int]:
@@ -104,6 +126,25 @@ def get_artist(
         made,
         f"Getting {n} album{'s' if n != 1 else ''} by {row['artist']}.",
         f"Every missing album by {row['artist']} is already being got.",
+    )
+    return redirect(_back(back, "/get/missing"))
+
+
+@router.post("/everything")
+def get_everything(request: Request, kinds: list[str] = Form([]), back: str = Form("/get/missing")):
+    """Get every missing release, of the kinds ticked, by every artist looked up."""
+    acq = _engine(request)
+    picked = tuple(k for k in discography.KINDS if k in kinds)
+    if not picked:
+        raise HTTPException(400, "pick at least one type of release")
+    made = acquire.get_everything(beets_ctx.lib(), request.app.state.state, picked)
+    acq.wake()
+    n = len(made)
+    _got_many(
+        request,
+        made,
+        f"Getting {n} release{'s' if n != 1 else ''}.",
+        "Everything missing of these types is already asked for.",
     )
     return redirect(_back(back, "/get/missing"))
 
@@ -265,9 +306,10 @@ def undo(request: Request, ids: str = Form(""), back: str = Form("")):
     that started already stay, and say so."""
     state = request.app.state.state
     gone = started = 0
-    for part in ids.split(","):
-        w = state.wanted(int(part)) if part.strip().isdigit() else None
-        if w is None:
+    requests = state.wanted_list()
+    named = set(_in_spans(ids, [w["id"] for w in requests]))
+    for w in requests:
+        if w["id"] not in named:
             continue
         if w["status"] == "queued":
             state.delete_wanted(w["id"])

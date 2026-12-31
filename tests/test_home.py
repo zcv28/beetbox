@@ -76,7 +76,7 @@ def test_needs_you_and_coming_in(app, client, env):
     assert "1 folder to review" in page and "/inbox/folder?f=Some%20rip" in page
     assert "Pick a copy of Choose Me" in page and "Couldn&#39;t get Never Found" in page
     assert "Search again for Gone Copies" in page
-    assert "On Its Way" in page and "Searching for A On Its Way" in page
+    assert "On Its Way" in page and ">Searching<" in page
     # The left column reloads on its own.
     now = client.get("/home/now").text
     assert "Pick a copy of Choose Me" in now and "<html" not in now
@@ -100,13 +100,13 @@ def test_many_of_a_kind_are_one_row(app, client):
         state.set_job(job, status="failed", error="boom", finished_at=time.time())
 
     page = client.get("/home/now").text
-    assert "Couldn&#39;t get 12 albums" in page and "and 10 more" in page
+    assert "Couldn&#39;t get 12 albums" in page
     assert "/get/coming#ask-failed" in page
-    assert page.count("Never Found") == 2
+    assert "Never Found" not in page
     assert "3 jobs failed" in page
-    # One of its kind keeps its name, and what is on its way stops at five.
+    # One of its kind keeps its name, and what is on its way stops at three.
     assert "Search again for Gone Copies" in page
-    assert page.count('class="strong"') == 3 + 5
+    assert page.count('class="row-title"') == 3 + 3
     assert '<span class="count">7</span>' in page
 
     # Coming in has them all, by what they ask, the long part closed.

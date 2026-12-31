@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 
 import httpx
 import pytest
 import respx
+from beets.library import Item
 from fastapi.testclient import TestClient
 
 from beetbox import acquire, beets_ctx, discography, importer
@@ -378,6 +380,63 @@ def client(app, engine):
     c = TestClient(app)
     assert c.post("/login", data={"password": "secret"}, follow_redirects=False).status_code == 303
     return c
+
+
+def test_get_everything(client, app):
+    state, lib = app.state.state, beets_ctx.lib()
+
+    def rel(i, title, kind):
+        return {
+            "id": i,
+            "title": title,
+            "original": "",
+            "kind": kind,
+            "type": kind,
+            "date": "2020-01-01",
+            "catalog": "",
+            "artists": "",
+            "url": "",
+            "names": [title],
+        }
+
+    # One artist in two catalogues, another in one.
+    for n, (source, aid, artist) in enumerate(
+        [("VocaDB", "1", "One"), ("MusicBrainz", "mb-1", "One"), ("VocaDB", "2", "Two")]
+    ):
+        folder = make_album(app.state.settings.inbox / f"seed{n}", artist=artist, album=f"Own {n}")
+        album = lib.add_album([Item.from_path(str(f)) for f in sorted(folder.iterdir())])
+        album["data_source"] = source
+        album["mb_albumartistid"] = aid
+        album.store()
+    ones = [rel("10", "First", "album"), rel("11", "Small", "ep"), rel("12", "Hit", "single")]
+    state.set_discography("vocadb", "1", "One", ones)
+    state.set_discography("musicbrainz", "mb-1", "One", [rel("a", "First", "album")])
+    many = [rel(str(100 + i), f"Two {i}", "album") for i in range(400)]
+    state.set_discography("vocadb", "2", "Two", many)
+    # One it couldn't get already waits for you: it isn't asked for twice.
+    want(state, artist="Two", album="Two 0", release_id="100", status="failed")
+
+    assert "Get everything" in client.get("/").text
+    assert "Get everything" in client.get("/get/missing").text
+    page = client.get("/get/everything").text
+    assert "Get 401 releases" in page and "401 releases by 2 artists" in page
+    page = client.get("/get/everything?chosen=true&kinds=single").text
+    assert "Get 1 release<" in page
+    page = client.get("/get/everything?chosen=true").text
+    assert "Pick at least one type." in page and "disabled>Get releases" in page
+
+    r = client.post("/wanted/everything", data={"kinds": ["album", "ep"], "back": "/"})
+    assert "Getting 401 releases." in r.text  # the message fits its cookie
+    undo = re.search(r'name="ids" value="([^"]+)"', r.text)[1]
+    made = [w for w in state.wanted_list() if w["status"] == "queued"]
+    assert len(made) == 401 and "Hit" not in {w["album"] for w in made}
+    assert [w["album"] for w in made].count("First") == 1
+    r = client.post("/wanted/everything", data={"kinds": ["album"]})
+    assert "already asked for" in r.text
+
+    r = client.post("/wanted/undo", data={"ids": undo})
+    assert "Took back 401 requests." in r.text
+    assert [w["status"] for w in state.wanted_list()] == ["failed"]
 
 
 def test_get_from_the_gaps_page(client, app):

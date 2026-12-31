@@ -1,0 +1,21 @@
+{# Get everything: which types to get, with how many that is. A tick loads the body again. #}
+<dialog class="dialog" id="get-everything" data-open aria-labelledby="everything-title">
+  <form class="dialog-content" method="post" action="/wanted/everything" id="everything-form">
+    <input type="hidden" name="chosen" value="true"><input type="hidden" name="back" value="{{ back }}">
+    <div id="everything-body">
+      <div class="dialog-header">
+        <h2 class="dialog-title" id="everything-title">Get everything missing?</h2>
+        <p class="dialog-description">Each release is searched, downloaded and imported, two searches at a time. Anything it isn't sure of waits for you.</p>
+      </div>
+      <fieldset class="kind-list" hx-get="/get/everything" hx-trigger="change" hx-include="#everything-form" hx-target="#everything-body" hx-select="#everything-body" hx-swap="outerHTML" hx-sync="this:replace">
+        <legend class="sr-only">Release types</legend>
+        {% for k, n in counts.items() %}<label class="checkbox-item"><input class="checkbox" type="checkbox" id="everything-{{ k }}" name="kinds" value="{{ k }}" {% if k in picked %}checked{% endif %}><span>{{ {'ep': 'EPs', 'other': 'Other'}.get(k, k|capitalize ~ 's') }}</span><span class="mono hint">{{ n }}</span></label>{% endfor %}
+      </fieldset>
+      <p class="hint" role="status">{% if total %}{{ total|plural('release') }} by {{ by|plural('artist') }}.{% elif picked %}Nothing left to get of these types.{% else %}Pick at least one type.{% endif %} Releases already asked for, or that it couldn't get, are left out.{% if unlooked %} {{ unlooked|plural('artist') }} not looked up yet {{ "isn't" if unlooked == 1 else "aren't" }} counted.{% endif %}</p>
+      <div class="dialog-footer">
+        <button class="btn" type="button" data-variant="outline" data-close>Cancel</button>
+        <button class="btn" {% if not total %}disabled{% endif %}>Get {{ total|plural('release') if total else 'releases' }}</button>
+      </div>
+    </div>
+  </form>
+</dialog>
