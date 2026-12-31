@@ -210,6 +210,10 @@ document.addEventListener("change", (e) => {
       name.textContent = (btn.getAttribute("aria-label") || "").replace(/^Play /, "");
     }
     current = btn;
+    if (bar.hidden) {
+      bar.classList.add("arriving");
+      bar.addEventListener("animationend", () => bar.classList.remove("arriving"), { once: true });
+    }
     bar.hidden = false;
     player.play().catch(markAll);
   };
@@ -334,11 +338,66 @@ document.addEventListener("toggle", (e) => {
   const below = r.bottom + gap + h <= window.innerHeight - 8;
   pop.style.left = `${left}px`;
   pop.style.top = `${below ? r.bottom + gap : Math.max(8, r.top - gap - h)}px`;
+  // It grows out of its button.
+  pop.style.transformOrigin = `${r.left + r.width / 2 - left}px ${below ? 0 : h}px`;
 }, true);
 // It belongs to a spot on the page: scrolling closes it rather than leaving it adrift.
 document.addEventListener("scroll", () => {
   for (const p of document.querySelectorAll(".menu-content[popover]:popover-open")) p.hidePopover();
 }, { passive: true, capture: true });
+
+// ------------------------------------------------------------- tooltips
+// An icon-only button shows its title in a small pop-up: after a moment under the mouse,
+// at once on keyboard focus. Its aria-label already names it, so the pop-up is visual only.
+(() => {
+  const SEL = '.btn[data-size^="icon"]:is([title], [data-tip])';
+  const tip = document.createElement("div");
+  if (!tip.showPopover) return; // the browser's own title still works
+  tip.className = "tip";
+  tip.popover = "manual";
+  tip.setAttribute("aria-hidden", "true");
+  let btn = null, timer = 0;
+  const hide = () => {
+    clearTimeout(timer);
+    if (tip.isConnected && tip.matches(":popover-open")) tip.hidePopover();
+  };
+  const show = () => {
+    if (!btn || !btn.isConnected) return;
+    if (!tip.isConnected) document.body.append(tip); // a page change took it away
+    tip.textContent = btn.dataset.tip;
+    tip.showPopover();
+    const r = btn.getBoundingClientRect();
+    const w = tip.offsetWidth, h = tip.offsetHeight, gap = 6;
+    const above = r.top - gap - h >= 8;
+    tip.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8))}px`;
+    tip.style.top = `${above ? r.top - gap - h : r.bottom + gap}px`;
+    tip.style.transformOrigin = above ? "bottom" : "top";
+  };
+  const enter = (b, wait) => {
+    if (b === btn) return;
+    hide();
+    btn = b;
+    // The browser's own tooltip would come up as well.
+    if (b.title) { b.dataset.tip = b.title; b.removeAttribute("title"); }
+    timer = setTimeout(show, wait);
+  };
+  const leave = () => { hide(); btn = null; };
+  document.addEventListener("pointerover", (e) => {
+    if (e.pointerType === "touch") return;
+    const b = e.target.closest(SEL);
+    if (b) enter(b, 400); else if (btn) leave();
+  });
+  document.documentElement.addEventListener("pointerleave", leave);
+  document.addEventListener("focusin", (e) => {
+    if (e.target.matches(SEL) && e.target.matches(":focus-visible")) enter(e.target, 0);
+  });
+  document.addEventListener("focusout", leave);
+  document.addEventListener("pointerdown", hide, true);
+  document.addEventListener("click", hide, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
+  document.addEventListener("scroll", hide, { passive: true, capture: true });
+  document.addEventListener("htmx:afterSwap", () => { if (btn && !btn.isConnected) leave(); });
+})();
 
 // -------------------------------------------------------- auto-applied filters
 // Forms with data-autosubmit apply as soon as a checkbox or select changes.

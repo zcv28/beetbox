@@ -302,7 +302,7 @@
     margin: 1.5rem 0 0; padding: 0.625rem 0.875rem; border: 1px solid var(--border); border-radius: var(--radius-lg);
     background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-lg);
   }
-  .bulk-bar.sticky-bar { border-color: var(--primary); background: linear-gradient(oklch(from var(--primary) l c h / 0.08) 0 0), var(--background); }
+  .bulk-bar.sticky-bar { border-color: var(--primary); background: linear-gradient(oklch(from var(--primary) l c h / 0.08) 0 0), var(--glass); }
   .sticky-bar .keys { display: inline-flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
   .play .i-pause, .play.playing .i-play { display: none; }
   .play.playing .i-pause { display: inline; }
@@ -319,13 +319,13 @@
   /* -------------------------------------------------------------- toasts */
   .toast:not([popover]) { opacity: 1; transform: none; }
   /* Only while it arrives (app.js): a page change moves the toasts, which would play it again. */
-  .toast.arriving { animation: toast-in 200ms ease; }
-  .toast.leaving { opacity: 0; transform: translateY(0.5rem); }
+  .toast.arriving { animation: toast-in 280ms var(--ease-pop); }
+  .toast.leaving { opacity: 0; transform: translateY(0.5rem) scale(0.98); }
   .toast { min-width: min(20rem, calc(100vw - 2rem)); }
   .toast-icon { width: 1rem; height: 1rem; }
   .toast-close svg { width: 0.875rem; height: 0.875rem; }
   .toast[data-variant="destructive"] .toast-close { color: inherit; }
-  @keyframes toast-in { from { opacity: 0; transform: translateY(0.5rem); } }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(1rem) scale(0.96); } }
 
   /* --------------------------------------------------------------- login */
   .login { display: grid; place-items: center; min-height: 100vh; min-height: 100dvh; padding: 1rem; }
@@ -342,7 +342,7 @@
   }
   :root[data-theme="dark"] .btn[data-variant="destructive"] { color: var(--destructive); box-shadow: var(--shadow-xs); }
   :root[data-theme="dark"] .btn[data-variant="destructive"]:hover { opacity: 1; background: color-mix(in oklch, var(--destructive) 12%, transparent); }
-  :root[data-theme="dark"] .toast[data-variant="destructive"] { background: var(--popover); }
+  :root[data-theme="dark"] .toast[data-variant="destructive"] { background: var(--glass); }
   :root[data-theme="dark"] .toast[data-variant="destructive"] .toast-icon { color: var(--destructive); }
   :root[data-theme="dark"] .toast[data-variant="destructive"] .toast-description { color: var(--muted-foreground); opacity: 1; }
   @media (prefers-color-scheme: dark) {
@@ -351,7 +351,7 @@
     }
     :root:not([data-theme="light"]) .btn[data-variant="destructive"] { color: var(--destructive); box-shadow: var(--shadow-xs); }
     :root:not([data-theme="light"]) .btn[data-variant="destructive"]:hover { opacity: 1; background: color-mix(in oklch, var(--destructive) 12%, transparent); }
-    :root:not([data-theme="light"]) .toast[data-variant="destructive"] { background: var(--popover); }
+    :root:not([data-theme="light"]) .toast[data-variant="destructive"] { background: var(--glass); }
     :root:not([data-theme="light"]) .toast[data-variant="destructive"] .toast-icon { color: var(--destructive); }
     :root:not([data-theme="light"]) .toast[data-variant="destructive"] .toast-description { color: var(--muted-foreground); opacity: 1; }
   }
@@ -583,7 +583,9 @@
 @layer app {
   .app-sidebar { view-transition-name: sidebar; }
   .mobile-bar { view-transition-name: mobile-bar; }
-  .toast-container { view-transition-name: toasts; }
+  /* Named only while a page changes: a named box hides the page from its children, and the
+     toasts' glass would have nothing to blur. */
+  :root:active-view-transition .toast-container { view-transition-name: toasts; }
   .player { view-transition-name: player; }
   ::view-transition-old(root) { animation: 90ms cubic-bezier(0.4, 0, 1, 1) both page-out; }
   ::view-transition-new(root) { animation: 180ms cubic-bezier(0.16, 1, 0.3, 1) both page-in; }
@@ -997,4 +999,77 @@
   .order-list > li:first-child [data-order-move="-1"], .order-list > li:last-child [data-order-move="1"] { visibility: hidden; }
   fieldset.setting:disabled .order-list { opacity: 0.6; }
   @media (max-width: 767px) { .settings-group { grid-template-columns: minmax(0, 1fr); } }
+}
+
+/* =================================================================== glass */
+/* What floats over the page (menus, pop-ups, the player, sticky bars, dialogs, the phone's
+   bar and sheet) is translucent and blurs what passes behind it. What the page is made of
+   (tables, boxes, the desktop sidebar) stays solid: nothing passes behind it. */
+:root {
+  --glass: color-mix(in oklch, var(--popover) 78%, transparent);
+  --glass-strong: color-mix(in oklch, var(--popover) 88%, transparent);
+  --glass-bar: color-mix(in oklch, var(--background) 78%, transparent);
+  --glass-sheet: color-mix(in oklch, var(--sidebar) 88%, transparent);
+  --glass-filter: blur(16px) saturate(1.7);
+  /* The lit upper edge of the pane, and a thin rim. */
+  --glass-edge: inset 0 1px 0 light-dark(oklch(1 0 0 / 0.8), oklch(1 0 0 / 0.14)), inset 0 0 0 1px light-dark(oklch(1 0 0 / 0.3), oklch(1 0 0 / 0.04));
+  --glass-border: light-dark(oklch(0 0 0 / 0.12), oklch(1 0 0 / 0.14));
+  /* Secondary text stays readable whatever is behind the pane. */
+  --glass-muted: light-dark(oklch(0.45 0 0), oklch(0.82 0 0));
+  --ease-pop: cubic-bezier(0.2, 1.1, 0.3, 1);
+}
+/* Solid again for whoever asks for less transparency or more contrast. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --glass: var(--popover); --glass-strong: var(--popover); --glass-bar: var(--background); --glass-sheet: var(--sidebar);
+    --glass-filter: none; --glass-edge: 0 0 #0000; --glass-border: var(--border);
+  }
+}
+
+@layer app {
+  .menu-content, .toast, .player, .sticky-bar, .mobile-bar, .sidebar-mobile, .tip, dialog.dialog {
+    --muted-foreground: var(--glass-muted);
+    -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
+  }
+  .menu-content, .player, .sticky-bar:not(.bulk-bar), .tip { border-color: var(--glass-border); background: var(--glass); }
+  .toast:not([data-variant="destructive"]) { background: var(--glass); }
+  .menu-content { box-shadow: var(--glass-edge), 0 8px 24px oklch(0 0 0 / 0.12); }
+  .toast, .player { box-shadow: var(--glass-edge), 0 8px 24px oklch(0 0 0 / 0.14); }
+  .toast[data-variant="destructive"] { box-shadow: 0 8px 24px oklch(0 0 0 / 0.14); }
+  .sticky-bar { box-shadow: var(--glass-edge), 0 4px 16px oklch(0 0 0 / 0.1); }
+  dialog.dialog { background: var(--glass-strong); box-shadow: var(--glass-edge), 0 25px 80px oklch(0 0 0 / 0.25), 0 0 0 1px var(--glass-border); }
+  .mobile-bar { border-bottom-color: var(--glass-border); background: var(--glass-bar); }
+  .sidebar-mobile { background: var(--glass-sheet); }
+
+  /* On glass a highlighted item is a tint, not a solid patch; red text is a shade stronger. */
+  .menu-item:hover, .menu-item:focus-visible { background: color-mix(in oklch, var(--foreground) 9%, transparent); }
+  .menu-item[data-tone="destructive"] { color: color-mix(in oklch, var(--destructive) 78%, var(--foreground)); }
+
+  /* The name of an icon-only button, shown by app.js on hover or keyboard focus. */
+  .tip {
+    position: fixed; inset: auto; margin: 0; max-width: min(18rem, calc(100vw - 1rem)); padding: 0.25rem 0.5rem;
+    border: 1px solid var(--glass-border); border-radius: var(--radius-md); color: var(--popover-foreground);
+    box-shadow: var(--glass-edge), var(--shadow-md); font-size: 0.75rem; line-height: 1.4; pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    /* Menus grow out of their button (app.js sets a row menu's origin) and fade when closed. */
+    .menu-content, .tip { transition: opacity 140ms ease, scale 200ms var(--ease-pop), display 140ms allow-discrete, overlay 140ms allow-discrete; }
+    .menu-content { transform-origin: top left; }
+    .menu-end .menu-content { transform-origin: top right; }
+    .menu::details-content { transition: content-visibility 140ms allow-discrete; }
+    .menu:not([open]) > .menu-content, .menu-content[popover]:not(:popover-open), .tip:not(:popover-open) { opacity: 0; scale: 0.95; }
+    @starting-style {
+      .menu[open] > .menu-content, .menu-content:popover-open, .tip:popover-open { opacity: 0; scale: 0.95; }
+    }
+
+    /* The merge bar rises when the first artist is ticked. */
+    .bulk-bar.sticky-bar { transition: opacity 180ms ease, translate 260ms var(--ease-pop); }
+    @starting-style { .bulk-bar.sticky-bar { opacity: 0; translate: 0 0.75rem; } }
+
+    /* Only when it opens (app.js), for the same reason as the toasts. */
+    .player.arriving { animation: toast-in 280ms var(--ease-pop); }
+
+    .btn:not([data-variant="link"]):active { scale: 0.97; }
+  }
 }
