@@ -64,6 +64,9 @@ def test_a_site_that_failed_rests_and_comes_back(pauses, monkeypatch):
     respx.get("https://api.deezer.com/search/album").mock(
         return_value=httpx.Response(200, json={"data": []})
     )
+    respx.get("https://api.deezer.com/search/artist").mock(
+        return_value=httpx.Response(200, json={"data": []})
+    )
     assert cat.search("deezer", "releases", "big album") == []
     # Rested: asked again.
     now[0] += catalog.REST + 1

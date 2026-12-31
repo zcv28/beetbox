@@ -117,6 +117,7 @@ def other_spellings(text: str, release: dict | None) -> list[str]:
             "album": release["album"],
             "artist_original": req.get("artist_original") or "",
             "album_original": req.get("album_original") or "",
+            "names": req.get("names"),
         }
         texts = acquire.queries(w)[: acquire.spellings(w)]
     else:

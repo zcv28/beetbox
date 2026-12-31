@@ -210,6 +210,8 @@ JOB_MIGRATIONS = (
 )
 
 WANTED_MIGRATIONS = (
+    # Every name its catalogue knows it by: {"artists": [...], "albums": [...]}, once asked.
+    ("names", "TEXT"),
     # Bytes received from the current copy, and when they last grew (stall detection).
     ("progress_bytes", "INTEGER NOT NULL DEFAULT 0"),
     ("progress_at", "REAL"),
@@ -228,7 +230,7 @@ WANTED_MIGRATIONS = (
     ("via", "TEXT NOT NULL DEFAULT ''"),
 )
 
-WANTED_JSON = ("tracks", "offers", "tried", "history", "refused")
+WANTED_JSON = ("tracks", "offers", "tried", "history", "refused", "names")
 FOLDER_JSON = (
     "tasks", "duplicates", "decisions", "files", "tagkeys", "library", "kept", "imports",
 )  # fmt: skip

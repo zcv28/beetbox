@@ -40,7 +40,7 @@ import time
 from collections import Counter
 from typing import Any
 
-from . import beets_ctx, discography, spelling
+from . import beets_ctx, catalog, discography, fuzzy, spelling
 from .rank import audio_count, for_search, rank
 from .sources import Source, SourceError
 from .state import State
@@ -76,6 +76,7 @@ CANCELLABLE = (
 # Requests that stop until you act on them here (review is decided in the inbox).
 ASKS_YOU = ("choosing", "failed")
 MAX_SEARCHES = 2
+MAX_OTHER_NAMES = 2  # other titles of a release worth a search each
 MAX_ATTEMPTS = 6  # downloads started for one request before it asks you
 MAX_RESEARCH = 2  # rounds of searches after the first, each waiting longer for answers
 SEARCH_WAIT = 30  # seconds a request's first round of searches waits for answers
@@ -387,6 +388,8 @@ def _queries(w: dict[str, Any]) -> tuple[list[str], int]:
 
     artist, album = w["artist"], w["album"]
     artist_o, album_o = w["artist_original"] or artist, w["album_original"] or album
+    known = w.get("names") or {}
+    artists, albums = known.get("artists") or [], known.get("albums") or []
     out: list[str] = []
 
     def add(q: str, album_part: str) -> None:
@@ -396,16 +399,39 @@ def _queries(w: dict[str, Any]) -> tuple[list[str], int]:
 
     spelled = [(artist, album), (artist_o, album_o), (artist, w["album_original"])]
     # Known only by its name in its own script: uploaders often share it under a
-    # romanized one, so a machine reading stands in for that.
-    written = discography.written(album) and discography.written(album_o)
-    album_r = spelling.reading(album_o) if written else ""
-    if album_r:
-        spelled.append((spelling.romanized(artist, artist_o), album_r))
+    # romanized one. The catalogue may know it; else a machine reading stands in for it.
+    artist_r = spelling.romanized(artist, artist_o, *artists)
+    if spelling.foreign(album) and spelling.foreign(album_o):
+        sounds_like = spelling.reading(album_o)
+        romaji = [n for n in albums if not spelling.foreign(n)]
+        album_r = max(romaji, key=lambda n: fuzzy.close(n, [album_o]), default="")
+        if not album_r or fuzzy.close(album_r, [album_o]) < 0.75:
+            album_r = sounds_like or album_r
+        if album_r:
+            spelled.append((artist_r, album_r))
+    elif spelling.foreign(artist) and artist_r:
+        spelled.append((artist_r, album))
     for a, b in spelled:
         add(f"{a} {b}", b)
     names = len(out)
+    # Accents are often left out of folder names, and every word has to match.
+    for a, b in spelled:
+        add(spelling.plain(f"{a} {b}"), b) if not spelling.foreign(f"{a} {b}") else None
     for a, b in spelled[:2] + spelled[3:]:
         add(f"{a} {bare(b)}", clean(bare(b)))
+    # Long vowels are as often written short.
+    if spelling.written(album_o):
+        a, b = next(((a, b) for a, b in spelled if not spelling.foreign(f"{a} {b}")), ("", ""))
+        add(f"{a} {spelling.shortened(bare(b))}", b)
+    # Its other names there, a translated title among them: "Plagiarism" for Tousaku.
+    tried = {fuzzy.sounds(clean(bare(b))) for _, b in spelled}
+    more = 0
+    for b in albums:
+        if more == MAX_OTHER_NAMES or fuzzy.sounds(clean(bare(b))) in tried:
+            continue
+        tried.add(fuzzy.sounds(clean(bare(b))))
+        add(f"{artist_o if spelling.foreign(b) else artist_r or artist} {bare(b)}", clean(bare(b)))
+        more += 1
     for b in dict.fromkeys(clean(bare(b)) for _, b in spelled[:2] + spelled[3:]):
         if distinctive(b):
             add(b, b)
@@ -807,6 +833,13 @@ class Acquirer:
                 tracks, lookup = [], w["lookup_id"]
             self.state.update_wanted(w["id"], tracks=tracks, lookup_id=lookup or w["lookup_id"])
             w.update(tracks=tracks, lookup_id=lookup or w["lookup_id"])
+        if w["names"] is None and w["kind"] == "missing" and w["release_id"]:
+            try:
+                names = catalog.other_names(self.client, w["source"], w["release_id"])
+                self.state.update_wanted(w["id"], names=names)
+                w["names"] = names
+            except Exception as e:  # asked again with the next search
+                log.info("other names of request %s: %s", w["id"], e)
         texts = queries(w)
         if w["query_idx"] >= len(texts):
             self._give_up(w)

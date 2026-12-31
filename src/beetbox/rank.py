@@ -12,8 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import spelling
-from .discography import norm, written
+from . import fuzzy, spelling
+from .discography import norm
 
 COMPILATION_WORDS = ("various", "variousartists", "va", "omnibus", "compilation")
 
@@ -30,7 +30,7 @@ def _names(*values: str) -> list[str]:
     """The names to look for, as written and, when none is romanized, read in romaji."""
     out: list[str] = []
     values = tuple(v for v in values if v and norm(v))
-    if values and all(written(v) for v in values):
+    if values and all(spelling.foreign(v) for v in values):
         values += (spelling.reading(values[0]),)
     for v in values:
         if v and norm(v) and spelling.key(v) not in (spelling.key(o) for o in out):
@@ -47,10 +47,15 @@ def score(offer: dict[str, Any], want: dict[str, Any]) -> Pick:
     raw = offer.get("folder") or offer.get("path") or ""
     path = norm(raw)
     why: list[str] = []
-    albums = _names(want.get("album", ""), want.get("album_original", ""))
-    artists = _names(want.get("artist", ""), want.get("artist_original", ""))
-    album_hit = any(spelling.in_path(a, raw) for a in albums)
-    artist_hit = any(spelling.in_path(a, raw) for a in artists)
+    known = want.get("names") or {}
+    albums = _names(
+        want.get("album", ""), want.get("album_original", ""), *(known.get("albums") or [])
+    )
+    artists = _names(
+        want.get("artist", ""), want.get("artist_original", ""), *(known.get("artists") or [])
+    )
+    album_hit = any(fuzzy.in_path(a, raw) for a in albums)
+    artist_hit = any(fuzzy.in_path(a, raw) for a in artists)
     s = 0.0
     if album_hit:
         s += 10

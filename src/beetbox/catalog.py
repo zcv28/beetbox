@@ -26,12 +26,14 @@ import math
 import re
 import threading
 import time
+import unicodedata
 from collections.abc import Callable
 from typing import Any
 
 import httpx
+from unidecode import unidecode
 
-from . import discography
+from . import discography, fuzzy, spelling
 from .discography import DEEZER, MB_VARIOUS, MUSICBRAINZ, UUID, VOCADB, DiscographyError
 from .state import State
 
@@ -40,6 +42,9 @@ NAMES = discography.SOURCE_NAMES
 KINDS = ("artists", "releases", "tracks")
 DAY = 86400
 SEARCH_KEEP = 600
+SHOWN = 12  # results of a search
+# Between the artists of a credit: "A, B feat. C".
+CREDITED = re.compile(r"\s*(?:,|&| x | feat\.? | with )\s*", re.IGNORECASE)
 LOOKUP_KEEP = 3600
 # Pages ask quickly; the jobs (Missing, Get) are more patient.
 TIMEOUT = httpx.Timeout(12, connect=5)
@@ -61,6 +66,14 @@ VOCADB_MAIN = ("Circle", "Producer", "Band")
 
 class CatalogError(RuntimeError):
     pass
+
+
+class _Partial(Exception):
+    """The site stopped answering half way: what it gave is shown, but not kept."""
+
+    def __init__(self, found: list[dict[str, Any]]):
+        super().__init__("partial")
+        self.found = found
 
 
 def valid(source: str, ident: str) -> bool:
@@ -139,11 +152,29 @@ def _mb_credit(credit: list[dict] | None) -> tuple[str, list[dict[str, str]]]:
     credit = credit or []
     name = "".join((c.get("name") or "") + (c.get("joinphrase") or "") for c in credit)
     artists = [
-        {"id": c["artist"]["id"], "name": c["artist"].get("name") or c.get("name") or ""}
+        {
+            "id": c["artist"]["id"],
+            "name": c["artist"].get("name") or c.get("name") or "",
+            "roman": _roman(c["artist"]),
+            "names": _mb_names(c["artist"]),
+        }
         for c in credit
         if (c.get("artist") or {}).get("id")
     ]
     return name.strip(), artists
+
+
+def _mb_names(a: dict[str, Any]) -> list[str]:
+    """Every name MusicBrainz knows an artist by."""
+    names = [a.get("name"), a.get("sort-name"), *(x.get("name") for x in a.get("aliases") or [])]
+    return list(dict.fromkeys(n for n in names if n))
+
+
+def _roman(a: dict[str, Any]) -> str:
+    """An artist's name in Latin letters, when theirs isn't and MusicBrainz knows one."""
+    from .romanize import is_latin, latin_name
+
+    return "" if is_latin(a.get("name") or "") else latin_name(a)
 
 
 def _latin(text: str) -> bool:
@@ -154,7 +185,7 @@ def _mb_artist(a: dict[str, Any]) -> dict[str, Any]:
     """An artist from MusicBrainz, named in Latin letters when only their sort name is
     (ヨルシカ is Yorushika), the name as written kept next to it, as the library does."""
     name, sort = a.get("name") or "", a.get("sort-name") or ""
-    roman = sort if sort and not _latin(name) and _latin(sort) else ""
+    roman = _roman(a) or (sort if sort and not _latin(name) and _latin(sort) else "")
     return {
         "source": "musicbrainz",
         "id": a["id"],
@@ -171,11 +202,20 @@ def _mb_group(rg: dict[str, Any], credit: list[dict] | None = None) -> dict[str,
     secondary = rg.get("secondary-types") or []
     name, artists = _mb_credit(credit if credit is not None else rg.get("artist-credit"))
     title = rg.get("title") or ""
+    names = [title, *(r.get("title") or "" for r in rg.get("releases") or [])]
+    names = list(dict.fromkeys(n for n in names if n))
+    # Its romanized edition ("Tousaku" for 盗作), told from a translated one by its sound.
+    roman = ""
+    if discography.written(title):
+        latin = [n for n in names if _latin(n)]
+        roman = max(latin, key=lambda n: fuzzy.close(n, [title]), default="")
+        if fuzzy.close(roman, [title]) < 0.75:
+            roman = ""
     return {
         "source": "musicbrainz",
         "id": rg["id"],
-        "title": title,
-        "original": "",
+        "title": roman or title,
+        "original": title if roman else "",
         "artist": name,
         "artists": artists,
         "date": rg.get("first-release-date") or "",
@@ -183,7 +223,7 @@ def _mb_group(rg: dict[str, Any], credit: list[dict] | None = None) -> dict[str,
         "kind": discography._mb_kind(primary, secondary),
         "catalog": "",
         "url": f"{MUSICBRAINZ}/release-group/{rg['id']}",
-        "names": [title],
+        "names": names or [title],
     }
 
 
@@ -215,6 +255,20 @@ def _mb_query(text: str) -> str:
     return LUCENE.sub(r"\\\1", text.strip())
 
 
+def _mb_track(rec: dict[str, Any]) -> dict[str, Any]:
+    name, artists = _mb_credit(rec.get("artist-credit"))
+    return {
+        "source": "musicbrainz",
+        "id": rec["id"],
+        "title": rec.get("title") or "",
+        "original": "",
+        "artist": name,
+        "artists": artists,
+        "length": round((rec.get("length") or 0) / 1000),
+        "release": _mb_release_of(rec),
+    }
+
+
 # ------------------------------------------------------------------ VocaDB
 
 
@@ -231,9 +285,12 @@ def _vdb_main(entries: list[dict] | None) -> list[dict[str, str]]:
     return [{"id": str(e["artist"]["id"]), "name": e["artist"].get("name") or ""} for e in entries]
 
 
+def _vdb_names(it: dict[str, Any]) -> list[str]:
+    names = [it.get("name"), it.get("defaultName"), *(it.get("additionalNames") or "").split(", ")]
+    return list(dict.fromkeys(n.strip() for n in names if n and n.strip()))
+
+
 def _vdb_album(source: str, it: dict[str, Any]) -> dict[str, Any]:
-    names = [it.get("name") or "", it.get("defaultName") or ""]
-    names += [n.strip() for n in (it.get("additionalNames") or "").split(", ")]
     title = it.get("name") or it.get("defaultName") or ""
     original = it.get("defaultName") or ""
     return {
@@ -248,7 +305,7 @@ def _vdb_album(source: str, it: dict[str, Any]) -> dict[str, Any]:
         "kind": discography.VOCADB_KINDS.get(it.get("discType") or "", "other"),
         "catalog": it.get("catalogNumber") or "",
         "url": f"{VOCADB[source]}/Al/{it['id']}",
-        "names": sorted({n for n in names if n}),
+        "names": sorted(_vdb_names(it)),
     }
 
 
@@ -300,6 +357,79 @@ def _dz_artist(a: dict[str, Any]) -> dict[str, Any]:
         "original": "",
         "detail": f"{n} release{'s' if n != 1 else ''}" if n else "",
     }
+
+
+def other_names(client: Any, source: str, release_id: str) -> dict[str, list[str]]:
+    """Every name a catalogue knows a release and its main artist by, the usual ones
+    first: {"artists", "albums"}. Copies are shared under any of them."""
+    if source == "musicbrainz":
+        url = f"{MUSICBRAINZ}/ws/2/release-group/{release_id}"
+        inc = "artist-credits+aliases+releases"
+        rel = _mb_group(client.get(url, {"inc": inc, "fmt": "json"}, interval=1.1))
+        who = next((a for a in rel["artists"] if a["id"] != MB_VARIOUS), None)
+        artists = [who["roman"], who["name"], *who["names"]] if who else []
+    elif source in VOCADB:
+        rel = _vdb_album(
+            source,
+            client.get(
+                f"{VOCADB[source]}/api/albums/{release_id}",
+                {"lang": "Romaji", "fields": "Artists,AdditionalNames"},
+                interval=0.5,
+            ),
+        )
+        artists = [a["name"] for a in rel["artists"][:1]]
+    else:
+        return {"artists": [], "albums": []}
+    albums = [rel["title"], rel["original"], *rel["names"]]
+    return {
+        "artists": list(dict.fromkeys(n for n in artists if n)),
+        "albums": list(dict.fromkeys(n for n in albums if n)),
+    }
+
+
+# ------------------------------------------------------------ how well it fits
+
+
+def _fit(text: str, r: dict[str, Any]) -> float:
+    """How well a release or track found fits the line typed (see fuzzy.score)."""
+    listed = r.get("artists") or []
+    each = [n for a in listed for n in (a.get("names") or [a["name"]])]
+    titles = [r["title"], r.get("original") or "", *(r.get("names") or [])]
+    credit = r.get("artist") or ""
+    return fuzzy.score(text, [credit, *CREDITED.split(credit), *each, *(r.get("by") or [])], titles)
+
+
+def _sure(text: str, found: list[dict[str, Any]]) -> bool:
+    """Does something found fit so well that there is no need to look further? A title
+    alone will do for one word; more are likely to name the artist too."""
+    enough = 0.9 if len(text.split()) == 1 else fuzzy.SURE
+    return any(_fit(text, r) >= enough for r in found)
+
+
+def _best(text: str, found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What was found, each once, the best fit first (as the site had them when equal)."""
+    once: dict[str, dict[str, Any]] = {}
+    fits: dict[str, float] = {}
+    for r in found:
+        fit = round(_fit(text, r), 2)
+        if fit > fits.get(r["id"], -1):
+            # Its place stays the first it had.
+            once[r["id"]], fits[r["id"]] = r, fit
+    order = {i: n for n, i in enumerate(once)}
+    # Of an album and a single by one name, the album.
+    kinds = {"album": 0, "ep": 1, "single": 2}
+    out = sorted(
+        once.values(),
+        key=lambda r: (
+            -fits[r["id"]],
+            kinds.get(r.get("kind", ""), 3) if fits[r["id"]] >= 0.9 else 0,
+            order[r["id"]],
+        ),
+    )
+    if out and fits[out[0]["id"]] >= fuzzy.SURE:
+        # Found: what only shares a word with it, or only its artist, is noise.
+        out = [r for r in out if fits[r["id"]] >= 0.6]
+    return [{k: v for k, v in r.items() if k != "by"} for r in out]
 
 
 # ------------------------------------------------------------------ catalog
@@ -364,18 +494,40 @@ class Catalog:
         if source not in SOURCES or kind not in KINDS:
             raise CatalogError(f"can't search {source} for {kind}")
         text = " ".join(text.split())
-        found = self._kept(
-            ("search", source, kind, text.casefold()),
-            SEARCH_KEEP,
-            lambda: {"musicbrainz": self._search_mb, "deezer": self._search_dz}.get(
-                source, self._search_vdb
-            )(source, kind, text),
-        )
+        try:
+            found = self._kept(
+                ("search", source, kind, text.casefold()),
+                SEARCH_KEEP,
+                lambda: self._find(source, kind, text),
+            )
+        except _Partial as e:
+            found = e.found
         for r in found:
             rel = r if kind == "releases" else r.get("release") if kind == "tracks" else None
             if rel:
                 self._keep_release(rel)
         return found
+
+    def _find(self, source: str, kind: str, text: str) -> list[dict[str, Any]]:
+        # Full-width letters and half-width kana, as some keyboards type them, made usual.
+        text = unicodedata.normalize("NFKC", text)
+        ask, by_artist = {
+            "musicbrainz": (self._search_mb, self._by_artist_mb),
+            "deezer": (self._search_dz, self._by_artist_dz),
+        }.get(source, (self._search_vdb, self._by_artist_vdb))
+        found = ask(source, kind, text)
+        if kind == "artists":
+            if not found and (roman := spelling.reading(text) or unidecode(text)) != text:
+                found = ask(source, kind, roman)
+            return found
+        if not _sure(text, found):
+            try:
+                found = [*found, *by_artist(source, kind, text)]
+            except CatalogError as e:
+                if not found:
+                    raise
+                raise _Partial(_best(text, found)[:SHOWN]) from e
+        return _best(text, found)[:SHOWN]
 
     def _search_mb(self, _source: str, kind: str, text: str) -> list[dict[str, Any]]:
         q = _mb_query(text)
@@ -388,26 +540,110 @@ class Catalog:
             ]
         # By its title or by who it is by ("yorushika elma" finds Elma by Yorushika first).
         if kind == "releases":
-            data = self._mb(
-                "release-group", {"query": f"releasegroup:({q}) OR artist:({q})", "limit": 12}
-            )
-            return [_mb_group(rg) for rg in data.get("release-groups") or [] if rg.get("id")]
-        data = self._mb("recording", {"query": f"recording:({q}) OR artist:({q})", "limit": 12})
-        out = []
-        for rec in data.get("recordings") or []:
-            name, artists = _mb_credit(rec.get("artist-credit"))
-            out.append(
+            return self._mb_groups(f"releasegroup:({q}) OR release:({q}) OR artist:({q})", 25)
+        return self._mb_tracks(f"recording:({q}) OR artist:({q})", 25)
+
+    def _mb_groups(self, query: str, limit: int) -> list[dict[str, Any]]:
+        data = self._mb("release-group", {"query": query, "limit": limit})
+        return [_mb_group(rg) for rg in data.get("release-groups") or [] if rg.get("id")]
+
+    def _mb_tracks(self, query: str, limit: int) -> list[dict[str, Any]]:
+        data = self._mb("recording", {"query": query, "limit": limit})
+        return [_mb_track(rec) for rec in data.get("recordings") or [] if rec.get("id")]
+
+    # A site matches the whole line typed against one name, so "artist title" finds little,
+    # and nothing when either is known there in another alphabet. These look for the
+    # artist in the line first, then for the title among what is theirs.
+
+    def _by_artist_mb(self, _source: str, kind: str, text: str) -> list[dict[str, Any]]:
+        # Their name or an alias is the first or last words of the line.
+        names = [f'"{_mb_query(name)}"^{len(name.split())}' for name, _ in self._parts(text)]
+        either = " OR ".join(names)
+        data = self._mb("artist", {"query": f"artist:({either}) OR alias:({either})", "limit": 50})
+        named: dict[str, list[str]] = {}  # the title that leaves: the artists
+        for a in data.get("artists") or []:
+            rest = fuzzy.without(text, _mb_names(a)) if a.get("id") else None
+            if rest is not None and a["id"] != MB_VARIOUS:
+                named.setdefault(rest, []).append(a["id"])
+        if not named:
+            return []
+        # Namesakes are asked for together, and so are the few ways to read the line. Theirs
+        # that name the title come first; the rest too, to compare by sound.
+        field = "recording" if kind == "tracks" else "releasegroup"
+        asked = []
+        for rest in sorted(named, key=len)[:3]:
+            title = f' {field}:({_mb_query(rest)})^4 {field}:"{_mb_query(rest)}"^8' if rest else ""
+            if rest and kind == "releases":
+                title += f" release:({_mb_query(rest)})^2"
+            if kind == "releases":
+                title += " primarytype:(album OR ep)^2"
+            # In MusicBrainz's order: of many namesakes the likeliest leads.
+            who = " OR ".join(f"{i}^{10 - n}" for n, i in enumerate(named[rest][:10]))
+            # A name of two words is no accident: Teresa Teng before everyone called Teresa.
+            took = len(text.split()) - len(rest.split())
+            asked.append(f"(+arid:({who}){title})" + (f"^{10**took}" if took > 1 else ""))
+        find = self._mb_tracks if kind == "tracks" else self._mb_groups
+        return find(" OR ".join(asked), 100)
+
+    def _parts(self, text: str) -> list[tuple[str, str]]:
+        """Where the artist may be in the line: (artist, title), the likeliest first."""
+        w = text.split()
+        cuts = [(w[:n], w[n:]) for n in (1, 2, 3)] + [(w[-n:], w[:-n]) for n in (1, 2)]
+        out = [(" ".join(a), " ".join(b)) for a, b in cuts if a and b]
+        return list(dict.fromkeys(out)) or [(text, "")]
+
+    def _by_artist_vdb(self, source: str, kind: str, text: str) -> list[dict[str, Any]]:
+        best: list[dict[str, Any]] = []
+        for name, title in self._parts(text):
+            data = self._vdb(
+                source,
+                "artists",
                 {
-                    "source": "musicbrainz",
-                    "id": rec["id"],
-                    "title": rec.get("title") or "",
-                    "original": "",
-                    "artist": name,
-                    "artists": artists,
-                    "length": round((rec.get("length") or 0) / 1000),
-                    "release": _mb_release_of(rec),
-                }
+                    "query": name,
+                    "nameMatchMode": "Auto",
+                    "preferAccurateMatches": "true",
+                    "maxResults": 5,
+                    "sort": "FollowerCount",
+                    "fields": "AdditionalNames",
+                },
             )
+            who = [a for a in data.get("items") or [] if fuzzy.without(name, _vdb_names(a)) == ""]
+            for a in who[:1]:
+                found = self._vdb_found(source, kind, {"query": title, "artistId[]": a["id"]}, 12)
+                if not found:  # its title is kept in another alphabet: compare by sound
+                    mine = {"artistId[]": a["id"], "artistParticipationStatus": "OnlyMainAlbums"}
+                    # The best known first: more than these are asked for by name.
+                    mine["sort"] = "RatingAverage" if kind == "releases" else "RatingScore"
+                    found = self._vdb_found(source, kind, mine, 100)
+                for x in found:
+                    x["by"] = _vdb_names(a)
+                best += found
+            if _sure(text, best):
+                break
+        return best
+
+    def _by_artist_dz(self, _source: str, kind: str, text: str) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        if len(text.split()) == 1:  # its own search looks at artists too
+            return out
+        for name, title in self._parts(text):
+            data = self._dz("search/artist", {"q": name, "limit": 5})
+            who = [a for a in data.get("data") or [] if fuzzy.without(name, [a.get("name")]) == ""]
+            for a in sorted(who, key=lambda a: -int(a.get("nb_album") or 0))[:2]:
+                if kind == "tracks":
+                    found = self._search_dz("", kind, f'artist:"{a["name"]}" track:"{title}"')
+                else:
+                    data = self._dz(f"artist/{a['id']}/albums", {"limit": 100})
+                    found = [
+                        {**_dz_album(it, a), "partial": True}
+                        for it in data.get("data") or []
+                        if it.get("id")
+                    ]
+                for x in found:
+                    x["by"] = [a["name"], name]
+                out += found
+            if _sure(text, out):
+                break
         return out
 
     def _search_dz(self, _source: str, kind: str, text: str) -> list[dict[str, Any]]:
@@ -463,14 +699,23 @@ class Catalog:
                     }
                 )
             return out
+        return self._vdb_found(source, kind, {"query": text}, 12)
+
+    def _vdb_found(
+        self, source: str, kind: str, what: dict[str, Any], limit: int
+    ) -> list[dict[str, Any]]:
+        params = {
+            "preferAccurateMatches": "true",
+            "nameMatchMode": "Auto",
+            "maxResults": limit,
+            **what,
+        }
         if kind == "releases":
-            data = self._vdb(
-                source,
-                "albums",
-                {**common, "maxResults": 12, "fields": "Artists,AdditionalNames"},
-            )
+            params["fields"] = "Artists,AdditionalNames"
+            data = self._vdb(source, "albums", params)
             return [_vdb_album(source, it) for it in data.get("items") or []]
-        data = self._vdb(source, "songs", {**common, "maxResults": 12, "fields": "Albums,Artists"})
+        params["fields"] = "Albums,Artists,AdditionalNames"
+        data = self._vdb(source, "songs", params)
         out = []
         for s in data.get("items") or []:
             title = s.get("name") or s.get("defaultName") or ""
@@ -484,6 +729,7 @@ class Catalog:
                     "artist": s.get("artistString") or "",
                     "artists": _vdb_main(s.get("artists")),
                     "length": int(s.get("lengthSeconds") or 0),
+                    "names": _vdb_names(s),
                     "release": _vdb_album_of(source, s),
                 }
             )
@@ -498,7 +744,11 @@ class Catalog:
 
         def fetch() -> dict[str, Any]:
             if source == "musicbrainz":
-                return _mb_group(self._mb(f"release-group/{release_id}", {"inc": "artist-credits"}))
+                return _mb_group(
+                    self._mb(
+                        f"release-group/{release_id}", {"inc": "artist-credits+aliases+releases"}
+                    )
+                )
             if source == "deezer":
                 return _dz_album(self._dz(f"album/{release_id}", {}))
             data = self._vdb(source, f"albums/{release_id}", {"fields": "Artists,AdditionalNames"})
@@ -587,9 +837,12 @@ class Catalog:
 def request_row(rel: dict[str, Any], artist: str = "") -> dict[str, Any]:
     """What acquire.from_gap needs to know of who a release is by: the artist named,
     else its main artist (searches find a copy by name, so not "A feat. B")."""
-    main = next((a["name"] for a in rel.get("artists") or [] if a["id"] != MB_VARIOUS), "")
+    main = next((a for a in rel.get("artists") or [] if a["id"] != MB_VARIOUS), {})
+    name, roman = main.get("name") or "", main.get("roman") or ""
+    shown = artist or roman or name or rel["artist"]
     return {
         "source": rel["source"],
-        "artist": artist or main or rel["artist"],
-        "artist_original": "",
+        "artist": shown,
+        # The other spelling is searched for too.
+        "artist_original": name if roman and shown != name else "",
     }

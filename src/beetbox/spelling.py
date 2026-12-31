@@ -11,6 +11,8 @@ import re
 import unicodedata
 from functools import lru_cache
 
+from unidecode import unidecode
+
 from .discography import written
 
 # Katakana to hiragana, so "ピ" and "ぴ" are the same name.
@@ -42,20 +44,128 @@ def in_path(name: str, path: str) -> bool:
     return re.search(rf"(?<![^\W_]){pattern}(?![^\W_])", p) is not None
 
 
+# Hangul syllables take their letters apart by number: first, middle, last.
+_FIRST = [
+    "g",
+    "kk",
+    "n",
+    "d",
+    "tt",
+    "r",
+    "m",
+    "b",
+    "pp",
+    "s",
+    "ss",
+    "_",
+    "j",
+    "jj",
+    "ch",
+    "k",
+    "t",
+    "p",
+    "h",
+]
+_MIDDLE = [
+    "a",
+    "ae",
+    "ya",
+    "yae",
+    "eo",
+    "e",
+    "yeo",
+    "ye",
+    "o",
+    "wa",
+    "wae",
+    "oe",
+    "yo",
+    "u",
+    "wo",
+    "we",
+    "wi",
+    "yu",
+    "eu",
+    "ui",
+    "i",
+]
+_LAST = [
+    "_",
+    "k",
+    "k",
+    "k",
+    "n",
+    "n",
+    "n",
+    "t",
+    "l",
+    "k",
+    "m",
+    "l",
+    "l",
+    "l",
+    "p",
+    "l",
+    "m",
+    "p",
+    "p",
+    "t",
+    "t",
+    "ng",
+    "t",
+    "t",
+    "k",
+    "t",
+    "p",
+    "t",
+]
+_HANGUL = re.compile(r"[가-힣]")
+_OTHER = re.compile(r"[\u0370-\u052f]+")  # Greek and Cyrillic
+
+
+def _hangul(m: re.Match) -> str:
+    n = ord(m.group()) - 0xAC00
+    return (_FIRST[n // 588] + _MIDDLE[n % 588 // 28] + _LAST[n % 28]).replace("_", "")
+
+
+def foreign(text: str) -> bool:
+    """Is a name written in anything but Latin letters?"""
+    from .romanize import is_latin
+
+    return not is_latin(text)
+
+
 @lru_cache(maxsize=512)
 def reading(text: str) -> str:
-    """The romaji reading of a name written in Japanese, or ""."""
-    if not written(text):
+    """A name written in Japanese, Korean, Cyrillic or Greek read out in Latin letters,
+    or "" when there is nothing to read."""
+    if not text or text.isascii():
         return ""
-    from .romanize import reading as machine
+    s = _HANGUL.sub(_hangul, unicodedata.normalize("NFC", text))
+    s = _OTHER.sub(lambda m: unidecode(m.group()).replace("'", ""), s)
+    if written(s):
+        from .romanize import reading as machine
 
-    return machine(text)
+        s = machine(s) or s
+    return s if s != text else ""
+
+
+def shortened(romaji: str) -> str:
+    """Romaji with its long vowels written short, as many do: Tosaku for Tousaku."""
+    return re.sub(r"(?<=[Oo])[uo]|(?<=[Uu])u", "", plain(romaji))
+
+
+def plain(text: str) -> str:
+    """Latin letters without their accents: Bjork, Sigur Ros."""
+    out = unicodedata.normalize("NFKD", text or "")
+    out = "".join(c for c in out if not 0x300 <= ord(c) < 0x370)
+    return unicodedata.normalize("NFC", out)
 
 
 def romanized(*names: str) -> str:
     """The first of the names not in its own script; else a reading of the first; else ""."""
     names = tuple(n for n in names if n)
     for n in names:
-        if not written(n):
+        if not foreign(n):
             return n
     return reading(names[0]) if names else ""
