@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -78,6 +80,40 @@ def test_needs_you_and_coming_in(app, client, env):
     # The left column reloads on its own.
     now = client.get("/home/now").text
     assert "Pick a copy of Choose Me" in now and "<html" not in now
+
+
+def test_many_of_a_kind_are_one_row(app, client):
+    state = app.state.state
+    for i in range(12):
+        state.add_wanted(
+            kind="missing",
+            artist="A",
+            album=f"Never Found {i:02d}",
+            status="failed",
+            status_text="Nothing found",
+        )
+    state.add_wanted(kind="missing", artist="A", album="Gone Copies", status="choosing")
+    for i in range(7):
+        state.add_wanted(kind="missing", artist="A", album=f"Next {i}", status="queued")
+    for i in range(3):
+        job = state.create_job("console", f"Broken {i}", {})
+        state.set_job(job, status="failed", error="boom", finished_at=time.time())
+
+    page = client.get("/home/now").text
+    assert "Couldn&#39;t get 12 albums" in page and "and 10 more" in page
+    assert "/get/coming#ask-failed" in page
+    assert page.count("Never Found") == 2
+    assert "3 jobs failed" in page
+    # One of its kind keeps its name, and what is on its way stops at five.
+    assert "Search again for Gone Copies" in page
+    assert page.count('class="strong"') == 3 + 5
+    assert '<span class="count">7</span>' in page
+
+    # Coming in has them all, by what they ask, the long part closed.
+    page = client.get("/get/coming").text
+    assert 'id="ask-failed"' in page and 'id="ask-again"' in page
+    assert 'id="more-failed"' in page and "Show 4 more" in page
+    assert all(f"Never Found {i:02d}" in page for i in range(12))
 
 
 def test_missing_and_library_care(app, client, env):

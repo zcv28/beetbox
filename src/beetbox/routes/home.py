@@ -13,7 +13,7 @@ from fastapi import APIRouter, Request
 
 from .. import beets_ctx, discography, follow, upgrades
 from .. import library as libsvc
-from ..sources import coming
+from ..sources import asks, coming
 from ..web import partial, render
 from .inbox import REVIEW, _queue
 from .inbox import folders as inbox_folders
@@ -21,6 +21,47 @@ from .inbox import folders as inbox_folders
 router = APIRouter()
 
 RECENT_FAILURES = 86400  # failed jobs show for a day
+SHOWN = 5  # rows of a list on Home; its own page has them all
+NAMED = 2  # releases named in a row that stands for several
+
+# A row for one stopped release, and a row for several that ask the same.
+_ONE = {
+    "choose": "Pick a copy of {}",
+    "stuck": "Stuck: {}",
+    "again": "Search again for {}",
+    "failed": "Couldn't get {}",
+    "broken": "Download failed: {}",
+}
+_MANY = {
+    "choose": "{} albums to pick a copy of",
+    "stuck": "{} downloads are stuck",
+    "again": "{} albums to search for again",
+    "failed": "Couldn't get {} albums",
+    "broken": "{} downloads failed",
+}
+
+
+def _stopped(ask: str, items: list[dict]) -> dict:
+    """The row for the releases that ask the same of you: by name if it is only one."""
+    it = items[0]
+    if len(items) > 1:
+        return {
+            "tone": it["tone"],
+            "title": _MANY[ask].format(len(items)),
+            "names": [i["title"] for i in items[:NAMED]],
+            "more": max(0, len(items) - NAMED),
+            "href": f"/get/coming#ask-{ask}",
+            "action": "Open",
+        }
+    request = it["kind"] == "request"
+    return {
+        "tone": it["tone"],
+        "title": _ONE[ask].format(it["title"]),
+        "detail": it["reason"],
+        "href": f"/wanted/{it['w']['id']}" if request else f"/get/coming#c-{it['key']}",
+        "action": "Open",
+        "name": it["title"],
+    }
 
 
 def _now(app) -> dict:
@@ -72,36 +113,8 @@ def _now(app) -> dict:
         )
     # Requests and downloads that stopped for you: the same ones as Coming in.
     items = coming(app)
-    for it in items:
-        if it["group"] != "needs":
-            continue
-        if it["kind"] == "request":
-            w = it["w"]
-            if w["status"] == "choosing" and w["offers"]:
-                title = f"Pick a copy of {w['album']}"
-            elif w["status"] == "choosing":
-                # Its copies are gone: what is left to do is search again.
-                title = f"Search again for {w['album']}"
-            else:
-                title = f"Couldn't get {w['album']}"
-            href, action = f"/wanted/{w['id']}", "Open"
-        else:
-            title = (
-                f"Stuck: {it['title']}"
-                if it["tone"] == "warning"
-                else f"Download failed: {it['title']}"
-            )
-            href, action = f"/get/coming#c-{it['key']}", "Open"
-        needs.append(
-            {
-                "tone": it["tone"],
-                "title": title,
-                "detail": it["reason"],
-                "href": href,
-                "action": action,
-                "name": it["title"],
-            }
-        )
+    for ask, stopped in asks(items):
+        needs.append(_stopped(ask, stopped))
     fresh = follow.news(state)
     if fresh:
         names = list(dict.fromkeys(r["follow"] for r in fresh))
@@ -115,21 +128,39 @@ def _now(app) -> dict:
             }
         )
     since = time.time() - RECENT_FAILURES
-    for j in state.jobs(30, dismissed=False):
-        if j["status"] == "failed" and (j["finished_at"] or 0) > since and j["kind"] != "preview":
-            needs.append(
-                {
-                    "tone": "destructive",
-                    "title": f"Job failed: {j['title']}",
-                    "detail": (j["error"] or "")[:140],
-                    "href": f"/jobs/{j['id']}",
-                    "action": "Open",
-                    "dismiss": f"/jobs/{j['id']}/dismiss",
-                }
-            )
+    broken = [
+        j
+        for j in state.jobs(30, dismissed=False)
+        if j["status"] == "failed" and (j["finished_at"] or 0) > since and j["kind"] != "preview"
+    ]
+    if len(broken) == 1:
+        j = broken[0]
+        needs.append(
+            {
+                "tone": "destructive",
+                "title": f"Job failed: {j['title']}",
+                "detail": (j["error"] or "")[:140],
+                "href": f"/jobs/{j['id']}",
+                "action": "Open",
+                "dismiss": f"/jobs/{j['id']}/dismiss",
+            }
+        )
+    elif broken:
+        needs.append(
+            {
+                "tone": "destructive",
+                "title": f"{len(broken)} jobs failed",
+                "names": [j["title"] for j in broken[:NAMED]],
+                "more": max(0, len(broken) - NAMED),
+                "href": "/jobs",
+                "action": "Open",
+            }
+        )
+    on_way = [it for it in items if it["group"] not in ("needs", "looking")]
     return {
         "needs": needs,
-        "coming": [it for it in items if it["group"] not in ("needs", "looking")],
+        "coming": on_way[:SHOWN],
+        "coming_total": len(on_way),
         "looking": sum(1 for it in items if it["group"] == "looking"),
         "running": len(app.state.jobs.running()),
         "pending": app.state.jobs.pending(),
@@ -184,11 +215,15 @@ def _missing(lib, state, wanted) -> dict:
     }
     for r in with_gaps:
         r["gettable"] = sum(1 for rel in r["missing"] if (r["source"], rel["id"]) not in open_ids)
+    # An artist two catalogues know is one row here, the one with more missing.
+    top: dict[str, dict] = {}
+    for r in with_gaps:
+        top.setdefault(discography.norm(r["artist"]), r)
     return {
         "looked": len(rows),
         "artists": len(with_gaps),
         "releases": sum(len(r["missing"]) for r in with_gaps),
-        "top": with_gaps[:6],
+        "top": list(top.values())[:SHOWN],
         "groups": len(discography.library_groups(lib)),
     }
 

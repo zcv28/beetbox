@@ -723,8 +723,11 @@ if (window.htmx) {
   document.addEventListener("htmx:beforeSwap", (e) => {
     const d = e.detail;
     if (!d.boosted) return;
-    // A page change cross-fades (View Transitions) and starts at the top.
-    d.swapOverride = "innerHTML transition:true show:window:top";
+    // A page change cross-fades (View Transitions) and starts at the top, or at the part
+    // of the page the link names.
+    // The screen holds still until the swap has settled, so it settles at once.
+    const part = d.pathInfo && d.pathInfo.anchor;
+    d.swapOverride = `innerHTML transition:true settle:0ms${part ? "" : " show:window:top"}`;
     // An error page still replaces the page; anything that is not a page says what failed.
     if (d.isError) {
       const html = (d.xhr.getResponseHeader("content-type") || "").includes("text/html");
@@ -737,6 +740,12 @@ if (window.htmx) {
         window.beetsToast({ title: `Couldn't open that (${d.xhr.status})`, text: String(text).slice(0, 200), kind: "destructive" });
       }
     }
+  });
+  // What a link names may be in the closed part of a long list: open it before scrolling there.
+  document.addEventListener("htmx:afterSwap", (e) => {
+    const { boosted, pathInfo } = e.detail;
+    const el = boosted && pathInfo && pathInfo.anchor && document.getElementById(pathInfo.anchor);
+    for (let d = el && el.closest("details"); d; d = d.parentElement.closest("details")) d.open = true;
   });
   // After a page change, focus moves to the new content for keyboard and screen reader users.
   document.addEventListener("htmx:afterSettle", (e) => {

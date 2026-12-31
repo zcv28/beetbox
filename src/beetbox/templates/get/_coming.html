@@ -120,6 +120,18 @@
 </div>
 {% endmacro %}
 
+{# A long list shows its first rows; the rest open below. #}
+{% macro rows(list, id, lead=False) %}
+{% set cut = 8 if list|length > 10 else list|length %}
+<div class="release-list">{% for it in list[:cut] %}{{ row(it, lead and loop.first) }}{% endfor %}</div>
+{% if list|length > cut %}
+<details class="more-results" id="more-{{ id }}">
+  <summary>Show {{ list|length - cut }} more</summary>
+  <div class="release-list">{% for it in list[cut:] %}{{ row(it) }}{% endfor %}</div>
+</details>
+{% endif %}
+{% endmacro %}
+
 {# One artist's releases, picked here or from a row. #}
 {% if artists|length > 1 or artist %}
 <form class="toolbar coming-filter" method="get" action="/get/coming" data-autosubmit>
@@ -147,13 +159,18 @@
       {% if failed %}<form class="inline" method="post" action="/get/downloads/clear" hx-post="/get/downloads/clear" hx-target="#coming-list" hx-swap="innerHTML"><button class="btn" data-variant="ghost" data-size="sm">Clear failed downloads</button></form>{% endif %}
     </span>
   </div>
-  <div class="release-list">{% for it in needs %}{{ row(it, loop.first) }}{% endfor %}</div>
+  {% for ask, list in asks %}
+  <div id="ask-{{ ask }}">
+    {% if asks|length > 1 %}<h3>{{ ask_labels[ask] }} <span class="count">{{ list|length }}</span></h3>{% endif %}
+    {{ rows(list, ask, loop.first) }}
+  </div>
+  {% endfor %}
 </section>
 {% endif %}
 {% if moving %}
 <section aria-labelledby="h-on-its-way">
   <div class="section-head"><h2 id="h-on-its-way">On its way <span class="count">{{ moving|length }}</span></h2></div>
-  <div class="release-list">{% for it in moving %}{{ row(it) }}{% endfor %}</div>
+  {{ rows(moving, 'moving') }}
 </section>
 {% endif %}
 {% if looking %}
@@ -162,7 +179,7 @@
     <h2 id="h-looking">Still looking <span class="count">{{ looking|length }}</span></h2>
     <span class="section-actions"><span class="hint">Nobody shares {{ 'it' if looking|length == 1 else 'them' }} now, so {{ 'it is' if looking|length == 1 else 'they are' }} searched for again now and then</span></span>
   </div>
-  <div class="release-list">{% for it in looking %}{{ row(it) }}{% endfor %}</div>
+  {{ rows(looking, 'looking') }}
 </section>
 {% endif %}
 {% if not items and artist %}

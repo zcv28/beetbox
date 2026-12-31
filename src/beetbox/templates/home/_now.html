@@ -1,7 +1,7 @@
 {% from "partials/macros.html" import icon %}
 {# Left column of Home: reloads itself when jobs, the inbox, downloads or requests change. #}
 <section aria-labelledby="h-needs">
-  <h2 id="h-needs">Needs you{% if needs %} <span class="count">{{ needs|length }}</span>{% endif %}</h2>
+  <h2 id="h-needs">Needs you</h2>
   {% if needs %}
   <ul class="rows">
     {% for n in needs %}
@@ -9,7 +9,7 @@
       <span class="status row-dot" data-status="{{ n.tone }}" aria-hidden="true"></span>
       <div class="row-main">
         <a class="strong" href="{{ n.href }}"{% if n.name %}{{ n.name|lang }}{% endif %}>{{ n.title }}</a>
-        {% if n.detail %}<p class="hint">{{ n.detail }}</p>{% endif %}
+        {% if n.detail %}<p class="hint">{{ n.detail }}</p>{% elif n.names %}<p class="hint">{% for name in n.names %}<span{{ name|lang }}>{{ name }}</span>{% if not loop.last %}, {% endif %}{% endfor %}{% if n.more %} and {{ n.more }} more{% endif %}</p>{% endif %}
       </div>
       <a class="btn" data-variant="outline" data-size="sm" href="{{ n.href }}" aria-label="{{ n.action }}: {{ n.title }}">{{ n.action }}</a>
       {% if n.dismiss %}<form class="inline" method="post" action="{{ n.dismiss }}" hx-post="{{ n.dismiss }}" hx-target="closest li" hx-swap="delete"><input type="hidden" name="back" value="/"><button class="btn" data-variant="ghost" data-size="icon-sm" aria-label="Dismiss: {{ n.title }}" title="Dismiss">{{ icon('x') }}</button></form>{% endif %}
@@ -22,7 +22,7 @@
 </section>
 
 <section aria-labelledby="h-coming">
-  <h2 id="h-coming">Coming in</h2>
+  <h2 id="h-coming">Coming in{% if coming_total > coming|length %} <span class="count">{{ coming_total }}</span>{% endif %}</h2>
   {% if coming %}
   <ul class="rows">
     {% for it in coming %}

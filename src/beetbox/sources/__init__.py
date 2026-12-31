@@ -87,6 +87,22 @@ def requests_in_flight(app) -> list[dict]:
 _ORDER = {"needs": 0, "moving": 1, "waiting": 2, "looking": 3}
 
 
+# What a stopped release asks of you, in the order the lists show it.
+ASKS = {
+    "choose": "Pick a copy",
+    "stuck": "Stuck downloads",
+    "again": "Search again",
+    "failed": "Couldn't get",
+    "broken": "Failed downloads",
+}
+
+
+def asks(items: list[dict]) -> list[tuple[str, list[dict]]]:
+    """The items that need you, grouped by what they ask: [(ask, items)]."""
+    groups = [(ask, [i for i in items if i["ask"] == ask]) for ask in ASKS]
+    return [(ask, its) for ask, its in groups if its]
+
+
 def _capital(text: str) -> str:
     return text[:1].upper() + text[1:]
 
@@ -104,6 +120,7 @@ def _request_item(w: dict) -> dict:
         if w["status"] in ASKS_YOU
         else {"queued": "waiting", "looking": "looking"}.get(w["status"], "moving"),
         "w": w,
+        "ask": "",
         "tone": "",
         "reason": "",
         "primary": None,
@@ -111,13 +128,14 @@ def _request_item(w: dict) -> dict:
     from ..acquire import looks_again, reason
 
     if w["status"] == "choosing":
-        item.update(tone="warning", reason=reason(w))
+        item.update(ask="choose" if w["offers"] else "again", tone="warning", reason=reason(w))
         if w["offers"]:
             item["primary"] = {"label": "Pick a copy", "href": f"/wanted/{wid}#copies"}
         else:
             item["primary"] = {"label": "Search again", "post": f"/wanted/{wid}/retry"}
     elif w["status"] == "failed":
         item.update(
+            ask="failed",
             tone="destructive",
             reason=w["status_text"],
             primary={"label": "Search again", "post": f"/wanted/{wid}/retry"},
@@ -147,12 +165,13 @@ def _download_item(r: dict) -> dict:
         if f.get("stuck") or failed
         else ("moving" if r["state"] == "downloading" else "waiting"),
         "r": r,
+        "ask": "",
         "tone": "",
         "reason": "",
         "primary": None,
     }
     if f.get("stuck"):
-        item.update(tone="warning", reason=_capital(f["stuck"]))
+        item.update(ask="stuck", tone="warning", reason=_capital(f["stuck"]))
         if f.get("search_id"):
             item["primary"] = {
                 "label": "Pick a different copy",
@@ -161,6 +180,7 @@ def _download_item(r: dict) -> dict:
     elif failed:
         n = len(r.get("failed_files") or [])
         item.update(
+            ask="broken",
             tone="destructive",
             reason=f"{n} file{'s' if n != 1 else ''} failed from {r['origin']}"
             if n
@@ -176,7 +196,8 @@ def coming(app) -> list[dict]:
     from Find is its own entry, named by the release its search was for when known.
     Each entry: kind ("request" or "download"), key, title, artist, group ("needs":
     it stopped until you act; "moving"; "waiting"; "looking"), tone and reason (why it needs you),
-    primary (its one main action: {"label", "href"} or {"label", "post"}), and ``w``
+    primary (its one main action: {"label", "href"} or {"label", "post"}), ask (what it
+    asks of you, one of ``ASKS``, "" when it doesn't), and ``w``
     (the request) or ``r`` (the download row). Home's "Needs you" reads the same groups.
     """
     items = [_request_item(w) for w in requests_in_flight(app)]

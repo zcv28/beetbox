@@ -25,6 +25,11 @@
 </span>
 {%- endmacro %}
 
+{# The rows past the first of a long list, closed until asked for. #}
+{% macro more(id, n) -%}
+<details class="more-results" id="more-{{ id }}"><summary>Show {{ n }} more</summary>{{ caller() }}</details>
+{%- endmacro %}
+
 {# Get every album of a list that isn't asked for yet (shown from two on). #}
 {% macro get_all(section, list, noun) -%}
 {% set gettable = list|rejectattr('wanted')|list %}
@@ -40,7 +45,7 @@
 {%- endmacro %}
 
 {# New and upcoming releases: the same columns as Missing, so the cover leads. #}
-{% macro release_table(list, upcoming=False) -%}
+{% macro release_rows(list, upcoming=False) -%}
 <div class="table-container" data-density="compact"><table class="table stack-sm missing-table">
   <thead><tr><th class="table-head cover-col"><span class="sr-only">Cover</span></th><th class="table-head">Release</th><th class="table-head hide-sm">{{ 'Out on' if upcoming else 'Released' }}</th><th class="table-head hide-sm">Type</th><th class="table-head"><span class="sr-only">Actions</span></th></tr></thead>
   <tbody>
@@ -55,6 +60,35 @@
     <td class="table-cell hide-sm nowrap mono">{{ r.date or '?' }}</td>
     <td class="table-cell hide-sm hint">{{ r.type }}{% if r.secondary %} · {{ r.secondary }}{% endif %}</td>
     <td class="table-cell col-actions">{{ actions(r, r.date, 'f', upcoming) }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{%- endmacro %}
+
+{% macro release_table(list, id, upcoming=False) -%}
+{% set cut = 8 if list|length > 10 else list|length %}
+{{ release_rows(list[:cut], upcoming) }}
+{% if list|length > cut %}{% call more(id, list|length - cut) %}{{ release_rows(list[cut:], upcoming) }}{% endcall %}{% endif %}
+{%- endmacro %}
+
+{# Albums from the playlists, with the tracks that suggested them. #}
+{% macro suggested_rows(list) -%}
+<div class="table-container" data-density="compact"><table class="table stack-sm missing-table suggested-table">
+  <thead><tr><th class="table-head cover-col"><span class="sr-only">Cover</span></th><th class="table-head">Album</th><th class="table-head hide-sm">Because of</th><th class="table-head"><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>
+  {% for a in list %}
+  <tr class="table-row">
+    <td class="table-cell cover-col">{{ cover(release_cover('musicbrainz', a.id)) }}</td>
+    <td class="table-cell col-main">
+      <a class="strong" href="/get/release/musicbrainz/{{ a.id }}"{{ a.title|lang }}>{{ a.title }}</a>
+      <p class="hint"><a href="/get/artist/of/musicbrainz/{{ a.id }}" title="Every release by {{ a.artist }}"{{ a.artist|lang }}>{{ a.artist }}</a>{% if a.year %} · <span class="mono">{{ a.year }}</span>{% endif %}</p>
+    </td>
+    <td class="table-cell hide-sm">
+      <p class="hint">{% for t in a.tracks[:2] %}<span{{ t.title|lang }}>{{ t.title }}</span>{% if t.artist and t.artist != a.artist %} <span{{ t.artist|lang }}>({{ t.artist }})</span>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% if a.tracks|length > 2 %} and {{ a.tracks|length - 2 }} more{% endif %}</p>
+      <p class="hint">{{ a.lists|join(' · ') }}</p>
+    </td>
+    <td class="table-cell col-actions">{{ actions(a) }}</td>
   </tr>
   {% endfor %}
   </tbody>
@@ -94,11 +128,11 @@
     <noscript><button class="btn" data-variant="outline" data-size="sm">Apply</button></noscript>
   </form>
   {{ get_all('released', data.released, 'new release') }}
-  {% if data.released %}{{ release_table(data.released) }}
+  {% if data.released %}{{ release_table(data.released, 'released') }}
   {% else %}{% call empty() %}No new releases of these types by artists you listen to in the last 90 days.{% endcall %}{% endif %}
   {% if data.upcoming %}
   <h3>Upcoming</h3>
-  {{ release_table(data.upcoming, upcoming=True) }}
+  {{ release_table(data.upcoming, 'upcoming', upcoming=True) }}
   {% endif %}
 </section>
 
@@ -109,25 +143,9 @@
   </div>
   {{ get_all('suggested', data.albums, 'suggested album') }}
   {% if data.albums %}
-  <div class="table-container" data-density="compact"><table class="table stack-sm missing-table suggested-table">
-    <thead><tr><th class="table-head cover-col"><span class="sr-only">Cover</span></th><th class="table-head">Album</th><th class="table-head hide-sm">Because of</th><th class="table-head"><span class="sr-only">Actions</span></th></tr></thead>
-    <tbody>
-    {% for a in data.albums %}
-    <tr class="table-row">
-      <td class="table-cell cover-col">{{ cover(release_cover('musicbrainz', a.id)) }}</td>
-      <td class="table-cell col-main">
-        <a class="strong" href="/get/release/musicbrainz/{{ a.id }}"{{ a.title|lang }}>{{ a.title }}</a>
-        <p class="hint"><a href="/get/artist/of/musicbrainz/{{ a.id }}" title="Every release by {{ a.artist }}"{{ a.artist|lang }}>{{ a.artist }}</a>{% if a.year %} · <span class="mono">{{ a.year }}</span>{% endif %}</p>
-      </td>
-      <td class="table-cell hide-sm">
-        <p class="hint">{% for t in a.tracks[:2] %}<span{{ t.title|lang }}>{{ t.title }}</span>{% if t.artist and t.artist != a.artist %} <span{{ t.artist|lang }}>({{ t.artist }})</span>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% if a.tracks|length > 2 %} and {{ a.tracks|length - 2 }} more{% endif %}</p>
-        <p class="hint">{{ a.lists|join(' · ') }}</p>
-      </td>
-      <td class="table-cell col-actions">{{ actions(a) }}</td>
-    </tr>
-    {% endfor %}
-    </tbody>
-  </table></div>
+  {% set cut = 8 if data.albums|length > 10 else data.albums|length %}
+  {{ suggested_rows(data.albums[:cut]) }}
+  {% if data.albums|length > cut %}{% call more('suggested', data.albums|length - cut) %}{{ suggested_rows(data.albums[cut:]) }}{% endcall %}{% endif %}
   {% elif data.playlists %}
   {% call empty() %}Nothing new to suggest: you have every album from your latest playlists.{% endcall %}
   {% else %}

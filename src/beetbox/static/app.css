@@ -577,7 +577,8 @@
 }
 
 /* ============================================================ page changes */
-/* Links swap the page in place; the change is a short fade of the content.
+/* Links swap the page in place: the new page fades in over the old one, which stays solid
+   under it, so what both have (the heading, the tabs) doesn't blink and nothing moves.
    What is the same on both pages keeps still: the sidebar, the phone's top bar, the
    toasts and the player. */
 @layer app {
@@ -587,13 +588,12 @@
      toasts' glass would have nothing to blur. */
   :root:active-view-transition .toast-container { view-transition-name: toasts; }
   .player { view-transition-name: player; }
-  ::view-transition-old(root) { animation: 90ms cubic-bezier(0.4, 0, 1, 1) both page-out; }
-  ::view-transition-new(root) { animation: 180ms cubic-bezier(0.16, 1, 0.3, 1) both page-in; }
+  ::view-transition-old(root) { animation: none; mix-blend-mode: normal; }
+  ::view-transition-new(root) { animation: 140ms ease-out both page-in; mix-blend-mode: normal; }
   ::view-transition-group(*) { animation: none; }
-  @keyframes page-out { to { opacity: 0; } }
-  @keyframes page-in { from { opacity: 0; transform: translateY(4px); } }
+  @keyframes page-in { from { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) {
-    ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+    ::view-transition-new(root) { animation: none; }
   }
 
   /* While a page or an action takes a moment: a bar along the top (app.js shows it
@@ -690,7 +690,7 @@
   details.about > summary { font-size: 0.8125rem; color: var(--muted-foreground); }
   details.about > p { max-width: 70ch; margin: 0.5rem 0 0; }
   .coming:has(#requests > *, #downloads > *) > .coming-empty { display: none; }
-  .tab-count, h2 .count { margin-left: 0.25rem; color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .tab-count, :is(h2, h3) .count { margin-left: 0.25rem; color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
   .more-results { margin: 0 0 1rem; }
   .more-results > summary { margin: 0 0 0.75rem; font-size: 0.875rem; font-weight: 500; }
   .dup-choice > span { display: flex; flex-direction: column; gap: 0.125rem; }

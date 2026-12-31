@@ -13,7 +13,7 @@ from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from .. import beets_ctx, discography, discover
-from ..sources import coming
+from ..sources import ASKS, asks, coming
 from ..web import HERE, flash, is_fragment, partial, redirect, render, toast, user
 
 NOCOVER = HERE / "static" / "nocover.svg"
@@ -61,8 +61,11 @@ def coming_view(request: Request) -> dict:
     for it in items:
         it["same_artist"] = counts.get(discography.norm(it["artist"]), 0)
     key = discography.norm(artist)
+    shown = [i for i in items if discography.norm(i["artist"]) == key] if key else items
     return {
-        "items": [i for i in items if discography.norm(i["artist"]) == key] if key else items,
+        "items": shown,
+        "asks": asks(shown),
+        "ask_labels": ASKS,
         "artist": artist if key else "",
         "artists": sorted(
             ((names[k], n) for k, n in counts.items()), key=lambda a: a[0].casefold()
