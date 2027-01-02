@@ -162,7 +162,7 @@ def job_log(request: Request, job_id: int):
     log, trimmed = _trim(job["log"])
     resp = partial(request, "partials/job_log.html", job=job, log=log, trimmed=trimmed)
     if job["status"] not in ("queued", "running"):
-        resp.headers["HX-Refresh"] = "true"
+        resp.headers["HX-Trigger"] = "page-stale"
     return resp
 
 

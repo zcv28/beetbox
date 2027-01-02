@@ -10,7 +10,7 @@ from .. import artists as artists_svc
 from .. import beets_ctx, discography, romanize, upgrades
 from .. import library as libsvc
 from ..follow import button
-from ..web import HERE, flash, is_fragment, partial, redirect, render, user
+from ..web import HERE, flash, is_fragment, partial, redirect, render, stale, user
 
 router = APIRouter(prefix="/library")
 NOCOVER = HERE / "static" / "nocover.svg"
@@ -448,7 +448,7 @@ def romanize_preview_busy(request: Request):
     job = _romanize_job(request, "romanize-preview")
     if job and job["status"] in ("queued", "running"):
         return Response(status_code=204)
-    return Response(headers={"HX-Refresh": "true"})
+    return stale()
 
 
 @router.post("/romanize/preview/choose")

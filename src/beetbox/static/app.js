@@ -832,6 +832,139 @@ if (window.htmx) {
   });
 })();
 
+// ------------------------------------------------- work on this page finished
+// A poll that finds its job done answers with a "page-stale" event. The page is fetched
+// again and only its content is swapped, so you stay where you were: same scroll position,
+// same open rows, same half-filled fields, same focus.
+(() => {
+  if (!window.htmx) return;
+  let busy = false;
+  let typed = 0;
+  document.addEventListener("input", () => { typed = Date.now(); }, true);
+
+  // Elements by key; a key that occurs twice says nothing and is left out.
+  const index = (els, key) => {
+    const map = new Map();
+    for (const el of els) {
+      const k = key(el);
+      if (k) map.set(k, map.has(k) ? null : el);
+    }
+    for (const [k, el] of map) if (!el) map.delete(k);
+    return map;
+  };
+  const SPOT = "[id], a[href]";
+  // getAttribute, not el.id: a control named "id" in a form shadows that property.
+  const spotKey = (el) => (el.getAttribute("id") ? `#${el.getAttribute("id")}` : el.getAttribute("href"));
+  // A row without an id goes by its parent and its label, without the counts in it.
+  const rowKey = (d) => {
+    if (d.id) return `#${d.id}`;
+    const up = d.parentElement.closest("details");
+    const label = d.querySelector("summary");
+    return `${up ? rowKey(up) : ""}/${label ? label.textContent.replace(/[\d\s]+/g, " ").trim() : ""}`;
+  };
+  // Not the import form: after a new lookup the same choice can mean another release.
+  const FIELD = "input:not([type=hidden], [type=file], [type=password]), select, textarea";
+  const fieldKey = (el) => {
+    const form = el.form;
+    if (!el.name || (form && (form.matches("#import-form, [data-autosubmit]")))) return "";
+    const where = form ? form.getAttribute("id") || form.getAttribute("action") || "" : "";
+    return [where, el.name, /^(checkbox|radio)$/.test(el.type) ? el.value : ""].join("|");
+  };
+  const changed = (el) => (el.tagName === "SELECT"
+    ? [...el.options].some((o) => o.selected !== o.defaultSelected)
+    : /^(checkbox|radio)$/.test(el.type) ? el.checked !== el.defaultChecked : el.value !== el.defaultValue);
+  const sticky = (el, main) => {
+    for (let n = el; n && n !== main; n = n.parentElement) {
+      if (/sticky|fixed/.test(getComputedStyle(n).position)) return true;
+    }
+    return false;
+  };
+
+  const remember = (main) => {
+    const rows = [...index(main.querySelectorAll("details:not(.menu)"), rowKey)].map(([k, d]) => [k, d.open]);
+    const fields = [...index(main.querySelectorAll(FIELD), fieldKey)].filter(([, el]) => changed(el));
+    // What is on screen now, and where: it should be there afterwards too.
+    const spots = [];
+    if (window.scrollY > 0) {
+      for (const [k, el] of index(main.querySelectorAll(SPOT), spotKey)) {
+        const r = el.getBoundingClientRect();
+        if (r.height && r.top >= 0 && r.top < window.innerHeight && !sticky(el, main)) spots.push([k, r.top]);
+      }
+    }
+    const active = document.activeElement;
+    let focus = null;
+    if (active && active !== main && main.contains(active)) {
+      const row = active.matches("summary") && active.parentElement;
+      focus = { row: row && rowKey(row), field: active.matches(FIELD) && fieldKey(active), spot: spotKey(active) };
+      try { focus.caret = [active.selectionStart, active.selectionEnd]; } catch { /* has none */ }
+    }
+    return { rows, fields, spots, focus, y: window.scrollY };
+  };
+
+  const restore = (main, was) => {
+    const rows = index(main.querySelectorAll("details:not(.menu)"), rowKey);
+    for (const [k, open] of was.rows) if (rows.has(k)) rows.get(k).open = open;
+    const fields = index(main.querySelectorAll(FIELD), fieldKey);
+    for (const [k, old] of was.fields) {
+      const el = fields.get(k);
+      if (!el || el.type !== old.type) continue;
+      if (/^(checkbox|radio)$/.test(el.type)) el.checked = old.checked; else el.value = old.value;
+    }
+    const spots = index(main.querySelectorAll(SPOT), spotKey);
+    const f = was.focus;
+    if (f) {
+      const row = f.row && rows.get(f.row);
+      const el = row ? row.querySelector("summary") : (f.field && fields.get(f.field)) || (f.spot && spots.get(f.spot));
+      (el || main).focus({ preventScroll: true });
+      if (el && f.caret && f.caret[0] !== null && el.setSelectionRange) {
+        try { el.setSelectionRange(...f.caret); } catch { /* has none */ }
+      }
+    }
+    if (!was.y) return;
+    // How far each of them moved. The middle one counts: a single row may have been re-sorted.
+    const moved = was.spots.filter(([k]) => spots.has(k))
+      .map(([k, top]) => [spots.get(k).getBoundingClientRect(), top])
+      .filter(([r]) => r.height)
+      .map(([r, top]) => r.top - top)
+      .sort((a, b) => a - b);
+    const top = moved.length ? window.scrollY + moved[moved.length >> 1] : was.y;
+    window.scrollTo({ top, behavior: "instant" });
+  };
+
+  // Not under an open menu or dialog, nor in the middle of a word.
+  const engaged = () => Date.now() - typed < 1500
+    || !!document.querySelector("dialog:modal, .menu-content:popover-open, details.menu[open]");
+
+  const update = async () => {
+    const main = document.getElementById("main");
+    const url = location.pathname + location.search;
+    const here = () => main && main.isConnected && location.pathname + location.search === url;
+    const calm = async () => {
+      while (here() && engaged()) await new Promise((done) => { setTimeout(done, 500); });
+    };
+    await calm();
+    if (!here()) return;
+    const r = await fetch(url, { cache: "no-store" });
+    const html = await r.text();
+    await calm();
+    if (!here()) return; // you moved on meanwhile
+    const page = new DOMParser().parseFromString(html, "text/html");
+    const fresh = page.getElementById("main");
+    // Signed out, or the page is gone: let the browser show what there is.
+    if (!r.ok || r.redirected || !fresh) { location.reload(); return; }
+    const was = remember(main);
+    htmx.swap(main, fresh.outerHTML, { swapStyle: "outerHTML", swapDelay: 0, settleDelay: 0 }, { eventInfo: { target: main } });
+    document.title = page.title;
+    restore(document.getElementById("main"), was);
+  };
+  document.addEventListener("page-stale", () => {
+    if (busy) return;
+    busy = true;
+    // When beetbox can't be reached the poll is still there, and asks again.
+    update().catch(() => {}).finally(() => { busy = false; });
+  });
+})();
+
 // --------------------------------------------------------------- install
 // The service worker makes beetbox installable as an app and shows notifications; it
 // caches nothing.

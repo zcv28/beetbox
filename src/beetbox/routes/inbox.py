@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, Response
 
 from ..importer import DUPLICATE_ACTIONS
 from ..inbox import AUDIO_EXT, STATUS_LABELS, deletable, folder_cover, is_within
-from ..web import flash, is_fragment, partial, redirect, render, toast, user
+from ..web import flash, is_fragment, partial, redirect, render, stale, toast, user
 
 router = APIRouter(prefix="/inbox")
 
@@ -198,10 +198,7 @@ def inbox_file(request: Request, p: str):
 def folder_status(request: Request, f: str, was: str = ""):
     row = request.app.state.state.folder(f)
     if row is None or (was in BUSY and row["status"] not in BUSY):
-        # Work finished: reload the whole page to show the new results.
-        resp = partial(request, "partials/empty.html")
-        resp.headers["HX-Refresh"] = "true"
-        return resp
+        return stale()  # work finished: the page shows the new results
     return partial(request, "inbox/_busy.html", folder=row, labels=STATUS_LABELS)
 
 

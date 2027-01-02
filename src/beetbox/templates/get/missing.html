@@ -56,7 +56,7 @@
     <span class="gap-source">Source</span>
   </div>
 {% for r in rows %}
-<details class="gap" {% if loop.length == 1 %}open{% endif %}>
+<details class="gap" id="gap-{{ (r.source ~ r.artist_id)|uid }}" {% if loop.length == 1 %}open{% endif %}>
   <summary>
     {{ icon('chevron', 'icon gap-chevron') }}
     <span class="gap-artist"><img class="gap-avatar" src="/artwork/artist/image?name={{ r.artist|q }}&amp;size=64" alt="" loading="lazy" width="24" height="24"><span{{ r.artist|lang }}>{{ r.artist }}</span>{% if r.artist_original and r.artist_original != r.artist %}<span class="original"{{ r.artist_original|lang }}>{{ r.artist_original }}</span>{% endif %}</span>

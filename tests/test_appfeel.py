@@ -157,3 +157,25 @@ def test_live_regions_are_marked(client):
     # The inbox table also follows downloads: a folder still downloading is not up for review.
     assert 'data-refresh="inbox downloads"' in page
     assert 'data-refresh="jobs downloads wanted"' in page
+
+
+def test_finished_work_updates_the_page_without_a_reload(client, app, env):
+    state = app.state.state
+    make_album(env["inbox"] / "Ready")
+    app.state.inbox.scan()
+    job = state.create_job("discography", "Look up discographies", {})
+    state.set_job(job, status="running")
+    assert "HX-Trigger" not in client.get(f"/jobs/{job}/log", headers=FRAGMENT).headers
+    state.set_job(job, status="done")
+    for url in (
+        "/get/missing/busy",
+        "/get/discover/busy",
+        "/get/following/busy",
+        "/library/romanize/preview/busy",
+        "/inbox/folder/status?f=Ready&was=previewing",
+        f"/jobs/{job}/log",
+    ):
+        r = client.get(url, headers=FRAGMENT)
+        assert r.status_code == 200, url
+        assert r.headers.get("HX-Trigger") == "page-stale", url
+        assert "HX-Refresh" not in r.headers, url

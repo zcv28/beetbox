@@ -10,7 +10,7 @@ from fastapi.responses import Response
 
 from .. import discography, follow
 from ..catalog import NAMES, CatalogError, valid
-from ..web import flash, is_fragment, partial, redirect, render, toast, user
+from ..web import flash, is_fragment, partial, redirect, render, stale, toast, user
 
 router = APIRouter(prefix="/get")
 
@@ -87,10 +87,10 @@ def following_page(request: Request, kind: str = "artist", source: str = "vocadb
 
 @router.get("/following/busy")
 def following_busy(request: Request):
-    """Polled while a check runs: 204 until it is done, then the page reloads itself."""
+    """Polled while a check runs: 204 until it is done, then the page updates itself."""
     if _busy(request):
         return Response(status_code=204)
-    return Response(headers={"HX-Refresh": "true"})
+    return stale()
 
 
 @router.post("/following/check")

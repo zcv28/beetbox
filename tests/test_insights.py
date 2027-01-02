@@ -387,9 +387,10 @@ def test_align_skips_lines_the_human_romaji_lacks():
 
 
 def test_gaps_busy_poll_and_sort_links(app, client):
-    # Nothing running: the poll tells htmx to reload the page.
+    # Nothing running: the poll tells the page to update itself, without a browser reload.
     r = client.get("/get/missing/busy")
-    assert r.headers.get("HX-Refresh") == "true"
+    assert r.headers.get("HX-Trigger") == "page-stale"
+    assert "HX-Refresh" not in r.headers
     app.state.state.create_job("discography", "Look up discographies", {})
     assert client.get("/get/missing/busy").status_code == 204
     page = client.get("/get/missing?sort=name").text

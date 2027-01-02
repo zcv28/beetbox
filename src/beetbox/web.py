@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
@@ -269,6 +269,14 @@ def toast(
     resp = HTMLResponse(body)
     resp.headers["HX-Trigger"] = json.dumps({"toast": detail})
     return resp
+
+
+def stale() -> Response:
+    """Answer to a poll whose work has finished: the page brings itself up to date in place.
+
+    app.js listens for the event. Nothing is swapped, so the poll asks again if that failed.
+    """
+    return Response(headers={"HX-Trigger": "page-stale", "HX-Reswap": "none"})
 
 
 def user(request: Request) -> str | None:

@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 
 from .. import acquire, beets_ctx, discography, discover
 from ..sources import ASKS, asks, coming
-from ..web import HERE, flash, is_fragment, partial, redirect, render, toast, user
+from ..web import HERE, flash, is_fragment, partial, redirect, render, stale, toast, user
 
 NOCOVER = HERE / "static" / "nocover.svg"
 
@@ -135,11 +135,11 @@ def discover_page(request: Request, kinds: list[str] = Query(default=[])):
 
 @router.get("/discover/busy")
 def discover_busy(request: Request):
-    """Polled while a sync runs: 204 until it is done, then the page reloads itself."""
+    """Polled while a sync runs: 204 until it is done, then the page updates itself."""
     jobs = request.app.state.state.jobs(1, kind=discover.SYNC_KIND)
     if jobs and jobs[0]["status"] in ("queued", "running"):
         return Response(status_code=204)
-    return Response(headers={"HX-Refresh": "true"})
+    return stale()
 
 
 @router.post("/discover/sync")
@@ -262,10 +262,10 @@ def _gaps_busy(request: Request) -> bool:
 
 @router.get("/missing/busy")
 def gaps_busy(request: Request):
-    """Polled while a lookup runs: 204 until it is done, then the page reloads itself."""
+    """Polled while a lookup runs: 204 until it is done, then the page updates itself."""
     if _gaps_busy(request):
         return Response(status_code=204)
-    return Response(headers={"HX-Refresh": "true"})
+    return stale()
 
 
 @router.post("/missing/refresh")
